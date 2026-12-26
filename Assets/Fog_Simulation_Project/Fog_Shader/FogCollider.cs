@@ -82,13 +82,24 @@ namespace FogSimulation
             get
             {
                 if (_rb != null && !_rb.isKinematic)
-                    return _rb.linearVelocity;
+                {
+                    Vector3 vel = _rb.linearVelocity;
+                    // Umbral: si la velocidad es muy baja, considerar quieto
+                    if (vel.magnitude < 0.1f)
+                        return Vector3.zero;
+                    return vel;
+                }
 
                 Vector3 v = _hasPrev
                     ? (transform.position - _prevPos) / Mathf.Max(Time.deltaTime, 1e-4f)
                     : Vector3.zero;
                 _prevPos = transform.position;
                 _hasPrev = true;
+
+                // Umbral: si la velocidad es muy baja, considerar quieto
+                if (v.magnitude < 0.1f)
+                    return Vector3.zero;
+
                 return v;
             }
         }

@@ -1,4 +1,4 @@
-#pragma warning disable CS0672
+﻿#pragma warning disable CS0672
 #pragma warning disable CS0618
 using System;
 using System.Collections.Generic;
@@ -175,6 +175,20 @@ namespace FogSimulation
         private static readonly int s_MaxFogStep = Shader.PropertyToID("_MaxFogStep");
 
         private static readonly int s_UseNoiseTex = Shader.PropertyToID("_UseNoiseTex");
+
+
+        // === Debug: valores expuestos para el overlay ===
+        public static float DebugDt { get; private set; }
+        public static float DebugPlayerSpeed { get; private set; }
+        public static Vector2 DebugSimDelta { get; private set; }
+        public static int DebugSplatCount { get; private set; }
+        public static int DebugObstacleCount { get; private set; }
+        public static float DebugVorticity { get; private set; }
+        public static float DebugDivergence { get; private set; }
+        public static bool DebugGrounded { get; private set; }
+        public static string DebugObstacleInfo { get; private set; } = "";
+
+        public static string DebugSettingsInfo { get; private set; } = "";
 
         private class SimStepPassData
         {
@@ -365,6 +379,14 @@ namespace FogSimulation
                 (_simCenterXZ.x - _prevSimCenterXZ.x) / areaSize.x,
                 (_simCenterXZ.y - _prevSimCenterXZ.y) / areaSize.y);
 
+            #if !UNITY_EDITOR
+            if (Time.frameCount % 10 == 0 && Mathf.Abs(_simDeltaUV.x) > 0.01f)
+            {
+                Debug.LogWarning($"[FogBuild] simDeltaUV grande: ({_simDeltaUV.x:F4},{_simDeltaUV.y:F4}) | " +
+                                 $"playerPos=({PlayerTransform.position.x:F2},{PlayerTransform.position.z:F2})");
+            }
+            #endif
+
             bool grounded = false;
             if (PlayerTransform != null)
             {
@@ -515,11 +537,12 @@ namespace FogSimulation
             if (_splatCandidates.Count    > MAX_SPLATS - 1) _splatCandidates.Sort(s_CompareByDist);
 
             int splatCount = 0;
-            if (PlayerTransform != null && grounded && splatCount < MAX_SPLATS)
+            if (PlayerTransform != null && splatCount < MAX_SPLATS)
             {
+                float playerGrounded = grounded ? 1f : 0f;
                 float radiusUV = Mathf.Clamp(Settings.playerRadiusUV, 0.005f, 0.25f);
                 _splatPos[splatCount] = new Vector4(LastPlayerUV.x, LastPlayerUV.y, radiusUV, Settings.playerDisplacementStrength);
-                _splatVel[splatCount] = new Vector4(_playerVelUV.x, _playerVelUV.y, _playerSpeed, 1f);
+                _splatVel[splatCount] = new Vector4(_playerVelUV.x, _playerVelUV.y, _playerSpeed, playerGrounded);
                 splatCount++;
             }
 
@@ -527,8 +550,34 @@ namespace FogSimulation
             {
                 var c = _splatCandidates[i];
                 Vector3 wVel = c.col.WorldVel;
+
                 float speedXZ = new Vector2(wVel.x, wVel.z).magnitude;
-                float effectiveSpeed = c.col.gateByMotion ? speedXZ : Mathf.Max(speedXZ, 1.0f);
+
+                // Fix definitivo: umbral alto para detectar objetos quietos
+                // Si la velocidad es menor a 0.5 m/s, considerar quieto
+                float effectiveSpeed = 0f;
+
+                if (c.col.gateByMotion)
+                {
+                    // Solo inyecta fuerza si se mueve significativamente (> 0.5 m/s)
+                    effectiveSpeed = speedXZ > 0.5f ? speedXZ : 0f;
+                }
+                else
+                {
+                    // Objetos no gateados: nunca inyectan fuerza base
+                    effectiveSpeed = 0f;
+                }
+#if !UNITY_EDITOR
+if (Time.frameCount % 30 == 0 && i < 2)
+{
+    Debug.Log($"[FogDebug] Obstacle {i}: name={c.col.name} | " +
+              $"worldVel={c.col.WorldVel} | speedXZ={speedXZ:F3} | " +
+              $"hasRigidbody={c.col.GetComponent<Rigidbody>() != null} | " +
+              $"rbVelocity={c.col.GetComponent<Rigidbody>()?.linearVelocity ?? Vector3.zero}");
+}
+#endif
+
+
                 Vector2 velUV = new Vector2(wVel.x / areaSize.x, wVel.z / areaSize.y);
 
                 _splatPos[splatCount] = new Vector4(c.u, c.v, c.rUV, c.col.strength);
@@ -571,6 +620,44 @@ namespace FogSimulation
             _material.SetFloat(s_ResetFrame, _resetPending ? 1f : 0f);
             _resetPending = false;
             _material.SetFloat(s_FogThreshold, Settings.fogThreshold);
+
+            #if !UNITY_EDITOR
+            // Debug en build: mostrar valores críticos
+            if (Time.frameCount % 10 == 0) // Cada 10 frames para no saturar
+            {
+                Debug.Log($"[FogBuild] dt={dt:F3} | playerSpeed={_playerSpeed:F2} | " +
+                          $"simDeltaUV=({_simDeltaUV.x:F4},{_simDeltaUV.y:F4}) | " +
+                          $"grounded={grounded} | splatCount={splatCount} | " +
+                          $"obstacleCount={obstacleCount}");
+            }
+            #endif
+            // === Actualizar valores de debug ===
+            DebugDt = dt;
+            DebugPlayerSpeed = _playerSpeed;
+            DebugSimDelta = _simDeltaUV;
+            DebugVorticity = Settings.vorticityStrength;
+            DebugDivergence = Settings.divergenceStrength;
+            DebugGrounded = PlayerTransform != null &&
+                Physics.Raycast(new Vector3(PlayerTransform.position.x, PlayerTransform.position.y - 1.0f + 0.35f, PlayerTransform.position.z), Vector3.down, 0.55f);
+
+            DebugSettingsInfo = $"vort={Settings.vorticityStrength:F2} | div={Settings.divergenceStrength:F3} | " +
+                    $"press={Settings.pressureIterations} | velRes={Settings.velocityResolution} | " +
+                    $"rad={Settings.playerRadiusUV:F3} | push={Settings.playerDisplacementStrength:F2} | " +
+                    $"recov={Settings.trailRecoveryRate:F2}";
+
+            var obsInfo = new System.Text.StringBuilder();
+            for (int i = 0; i < obstacleCount && i < 4; i++)
+            {
+                var c = _obstacleCandidates[i];
+                Vector3 wv = c.col.WorldVel;
+                float spd = new Vector2(wv.x, wv.z).magnitude;
+                obsInfo.Append($"[{i}:spd={spd:F2},str={c.col.strength:F2}] ");
+            }
+            DebugObstacleInfo = obsInfo.ToString();
+
+
+            DebugSplatCount = splatCount;
+            DebugObstacleCount = obstacleCount;
         }
 
         private void UpdateCompositeUniforms()
@@ -663,7 +750,8 @@ namespace FogSimulation
 
             if (shouldStep)
             {
-                float dt = _lastSimRealtime < 0f ? 0.016f : Mathf.Clamp(now - _lastSimRealtime, 0.005f, 0.05f);
+                //float dt = _lastSimRealtime < 0f ? 0.016f : Mathf.Clamp(now - _lastSimRealtime, 0.005f, 0.02f);
+                float dt = 0.016f;
                 _lastSimRealtime = now;
                 StepSimulationState(cameraData.camera, dt);
 

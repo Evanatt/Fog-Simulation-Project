@@ -85,7 +85,7 @@ Shader "FogSimulation/FlatFogNS"
                     for (int ox = -1; ox <= 2; ox++)
                     {
                         float2 uvx = (i + float2(ox, oy)) * texel;
-                        float4 v = SAMPLE_TEXTURE2D(_DensityBuffer, sampler_DensityBuffer, uvx);
+                        float4 v = SAMPLE_TEXTURE2D_LOD(_DensityBuffer, sampler_DensityBuffer, uvx, 0);
                         row += v * wx.x * (ox == -1) + v * wx.y * (ox == 0) + v * wx.z * (ox == 1) + v * wx.w * (ox == 2);
                     }
                     acc += row * (wy.x * (oy == -1) + wy.y * (oy == 0) + wy.z * (oy == 1) + wy.w * (oy == 2));
@@ -274,17 +274,17 @@ Shader "FogSimulation/FlatFogNS"
                 float baseScale = _NoiseTiling * 0.025;
                 float t = _Time_Fog * _WindSpeed * 0.04;  
 
-                float2 wq = worldXZ * baseScale * 0.5 + float2(t * 0.4, -t * 0.3);
-                float wx = SAMPLE_TEXTURE2D_LOD(_FogNoiseTex, sampler_FogNoiseTex, wq, 0).r - 0.5;
-                float wy = SAMPLE_TEXTURE2D_LOD(_FogNoiseTex, sampler_FogNoiseTex, wq + 0.37, 0).r - 0.5;
-                float2 warp = float2(wx, wy) * _CurlStrength * 0.15;
-
                 if (_UseNoiseTex < 0.5)
                 {
                     float2 uvF = worldXZ * baseScale + float2(t, 0);
                     if (!highDetail) return saturate(FBM2(uvF * 0.5) * 0.6 + 0.2);
                     return saturate(FBM2(uvF) * 0.55 + 0.45);
                 }
+
+                float2 wq = worldXZ * baseScale * 0.5 + float2(t * 0.4, -t * 0.3);
+                float wx = SAMPLE_TEXTURE2D_LOD(_FogNoiseTex, sampler_FogNoiseTex, wq, 0).r - 0.5;
+                float wy = SAMPLE_TEXTURE2D_LOD(_FogNoiseTex, sampler_FogNoiseTex, wq + 0.37, 0).r - 0.5;
+                float2 warp = float2(wx, wy) * _CurlStrength * 0.15;
 
                 float oct = 1.0 + _NoiseScale * 0.5;
                 float2 w = normalize(_WindDir + float2(1e-5, 0));
@@ -804,7 +804,8 @@ Shader "FogSimulation/FlatFogNS"
                 float2 windVel = _WindDir * _WindSpeed * 0.004;
                 float2 vel = SampleVelWL(baseUV - (here + windVel) * dt);
 
-                vel *= exp(-1.8 * dt);
+                //vel *= exp(-1.8 * dt);
+                vel *= exp(-2.8 * dt);
 
                 for (int si = 0; si < _SplatCount; si++)
                 {
@@ -853,7 +854,7 @@ Shader "FogSimulation/FlatFogNS"
                 float ob = IsObstacle(uv);
                 vel = lerp(vel, float2(0,0), ob);
 
-                float epsV = max(_InvVelRes * 2.0, 0.002);
+                float epsV = max(_InvVelRes * 2.0, 0.004);
                 float w0 = CurlAt(baseUV, epsV);
                 float wR = CurlAt(baseUV + float2(epsV,0), epsV), wL = CurlAt(baseUV - float2(epsV,0), epsV);
                 float wU = CurlAt(baseUV + float2(0,epsV), epsV), wD = CurlAt(baseUV - float2(0,epsV), epsV);
@@ -864,11 +865,32 @@ Shader "FogSimulation/FlatFogNS"
                 float vfLen = length(vortForce);
                 if (vfLen > 1.0) vortForce /= vfLen;  
 
-
+                /*
                 float idle = 1.0 - smoothstep(0.02, 0.35, _PlayerSpeed);
                 float act  = lerp(1.0, 0.08, idle);
                 if (_JumpShockwave > 0.001) act = 1.0;
-                vel += _VorticityStrength * vortForce * dt * act;
+                vel += _VorticityStrength * vortForce * dt * act;*/
+                float idle = 1.0 - smoothstep(0.02, 0.35, _PlayerSpeed);
+                float act  = lerp(1.0, 0.08, idle);
+                if (_JumpShockwave > 0.001) act = 1.0;
+
+                float2 toPlayer = uv - _PlayerUV;
+                float distToPlayer = length(toPlayer);
+                float vortFalloff = exp(-distToPlayer * 6.0); 
+
+                //vel += _VorticityStrength * vortForce * dt * act * vortFalloff;
+
+                // No aplicar vorticity cerca de obstáculos: el shear del borde genera curl artificial
+                float obGate = 1.0;
+                for (int oi = 0; oi < _ObstacleCount; oi++)
+                {
+                    float2 o = _ObstaclePos[oi].xy;
+                    float r = max(_ObstaclePos[oi].z, 0.002);
+                    float d = length(uv - o);
+                    obGate = min(obGate, smoothstep(r * 0.8, r * 1.6, d));
+                }
+                vel += _VorticityStrength * vortForce * dt * act * vortFalloff * obGate;
+
 
                 float vm = length(vel);
                 if (vm > 0.6) vel = (vel / vm) * 0.6;
@@ -986,7 +1008,7 @@ Shader "FogSimulation/FlatFogNS"
                     for (int ox = -1; ox <= 2; ox++)
                     {
                         float2 uvx = (i + float2(ox, oy)) * texel;
-                        float v = SAMPLE_TEXTURE2D(_DensityUpper, sampler_DensityUpper, uvx).r;
+                        float v = SAMPLE_TEXTURE2D_LOD(_DensityUpper, sampler_DensityUpper, uvx, 0).r;
                         row += v * (wx.x * (ox == -1) + wx.y * (ox == 0) + wx.z * (ox == 1) + wx.w * (ox == 2));
                     }
                     acc += row * (wy.x * (oy == -1) + wy.y * (oy == 0) + wy.z * (oy == 1) + wy.w * (oy == 2));
