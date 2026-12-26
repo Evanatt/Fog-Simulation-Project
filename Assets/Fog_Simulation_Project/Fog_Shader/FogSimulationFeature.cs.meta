@@ -1,0 +1,12 @@
+fileFormatVersion: 2
+guid: 4f58c1a74c552234093ddd5a9489beb9
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - fogShader: {fileID: 4800000, guid: 310a58f91ec6e6945836cae45672eb39, type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
