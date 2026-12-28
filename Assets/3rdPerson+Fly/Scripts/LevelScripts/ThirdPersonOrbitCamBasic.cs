@@ -1,8 +1,5 @@
 ﻿using UnityEngine;
 
-// This class corresponds to the 3rd person camera features.
-// FINAL FIX: Camera is 100% independent from player rotation.
-// No auto-follow, no tracking, no feedback loop. Only mouse/joystick input.
 public class ThirdPersonOrbitCamBasic : MonoBehaviour
 {
     [Header("Referencias")]
@@ -58,7 +55,6 @@ public class ThirdPersonOrbitCamBasic : MonoBehaviour
     {
         cam = transform;
 
-        // Inicializar ángulos con la rotación actual del jugador
         angleH = player.eulerAngles.y;
         targetAngleH = angleH;
         angleV = 0f;
