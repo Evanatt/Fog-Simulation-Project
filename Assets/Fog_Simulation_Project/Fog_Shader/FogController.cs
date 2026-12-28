@@ -23,10 +23,8 @@ namespace FogSimulation
         [Tooltip("Minimum vertical impact speed to trigger a landing splat")]
         public float minImpactSpeed = 1.5f;
 
-        // Read by FogSimulationFeature (no parameter overrides)
         public static Transform PlayerTransform { get; private set; }
 
-        // Pending collision splat queue (single slot, strongest impulse wins per frame)
         private static bool    s_HasPendingSplat;
         private static Vector3 s_PendingSplatPos;
         private static float   s_PendingSplatStrength;
@@ -63,11 +61,6 @@ namespace FogSimulation
             }
         }
 
-        // ----------------------------------------------------------------
-        // Public API for game code
-        // ----------------------------------------------------------------
-
-        /// <summary>Triggers a radial fluid splat at a world position (e.g. jump landing).</summary>
         public static void TriggerSplat(Vector3 worldPos, float strength = 1f)
         {
             if (!s_HasPendingSplat || strength > s_PendingSplatStrength)
@@ -92,7 +85,6 @@ namespace FogSimulation
             return false;
         }
 
-        /// <summary>Enable or disable fog globally.</summary>
         public static void SetEnabled(bool value)
         {
             var feature = FogSimulationFeature.Instance;
@@ -101,10 +93,6 @@ namespace FogSimulation
         }
     }
 
-    /// <summary>
-    /// Automatically attached to the Player GameObject in Play mode to detect
-    /// capsule collisions with the terrain or other colliders and trigger fog splats.
-    /// </summary>
     [DisallowMultipleComponent]
     public class FogPlayerCollider : MonoBehaviour
     {

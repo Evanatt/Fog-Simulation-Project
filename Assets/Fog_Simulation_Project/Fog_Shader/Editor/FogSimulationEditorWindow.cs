@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 namespace FogSimulation.Editor
@@ -341,7 +342,23 @@ namespace FogSimulation.Editor
 
         private static FogSimulationFeature FindFogFeature()
         {
-            // Look in all URP pipeline assets in Settings/
+            var pipelineAsset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            if (pipelineAsset != null)
+            {
+                var renderers = pipelineAsset.rendererDataList;
+                if (renderers != null)
+                {
+                    foreach (var renderer in renderers)
+                    {
+                        if (renderer == null) continue;
+                        foreach (var feature in renderer.rendererFeatures)
+                        {
+                            if (feature is FogSimulationFeature fog)
+                                return fog;
+                        }
+                    }
+                }
+            }
             string[] guids = AssetDatabase.FindAssets("t:UniversalRendererData", new[] { "Assets/Settings" });
             foreach (string guid in guids)
             {
@@ -354,6 +371,7 @@ namespace FogSimulation.Editor
                         return fog;
                 }
             }
+
             return null;
         }
         private static void AutoFitToTerrain(FogSimulationFeature feature)

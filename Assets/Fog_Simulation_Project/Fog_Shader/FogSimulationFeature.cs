@@ -17,34 +17,24 @@ namespace FogSimulation
     [DisallowMultipleRendererFeature("Fog Simulation")]
     public class FogSimulationFeature : ScriptableRendererFeature
     {
-        // ----------------------------------------------------------------
-        // Inspector
-        // ----------------------------------------------------------------
+
         [Tooltip("Settings – also editable from the Fog Simulation window (Window > Fog Simulation)")]
         public FogSimulationSettings settings = new FogSimulationSettings();
 
         [Tooltip("Shader: FogSimulation/FlatFogNS  (auto-assigned if null)")]
         public Shader fogShader;
 
-        // ----------------------------------------------------------------
-        // Internal
-        // ----------------------------------------------------------------
         private FogSimulationPass _pass;
         private Material          _material;
 
-        // Static reference so FogController can reach settings at runtime
         public static FogSimulationFeature Instance { get; private set; }
 
-        // Preview accessors for EditorWindow
         public Texture DensityPreviewTexture => _pass?.DensityTexture;
         public Vector2 LastPlayerUV          => _pass != null ? _pass.LastPlayerUV : Vector2.one * 0.5f;
         public float   LastPlayerSpeed       => _pass != null ? _pass.LastPlayerSpeed : 0f;
         public bool    HasPlayer             => _pass != null && _pass.PlayerTransform != null;
         public string  PlayerName            => _pass != null && _pass.PlayerTransform != null ? _pass.PlayerTransform.name : string.Empty;
 
-        // ----------------------------------------------------------------
-        // ScriptableRendererFeature
-        // ----------------------------------------------------------------
         public override void Create()
         {
             Instance = this;
@@ -56,7 +46,6 @@ namespace FogSimulation
                 return;
             }
 
-            // ⭐ SIEMPRE recrear el material: así nunca queda cacheado en un shader viejo
             if (_material != null) CoreUtils.Destroy(_material);
             _material = CoreUtils.CreateEngineMaterial(fogShader);
 
@@ -74,10 +63,8 @@ namespace FogSimulation
                 UniversalRenderer.IsOffscreenDepthTexture(ref renderingData.cameraData))
                 return;
 
-            // Request depth texture so FogComposite can reconstruct world position
             _pass.ConfigureInput(ScriptableRenderPassInput.Depth);
 
-            // Inject player from FogController (no parameter overrides)
             _pass.PlayerTransform     = FogController.PlayerTransform;
             _pass.DensityMultiplier   = 1f;
             _pass.WindSpeedMultiplier = 1f;
@@ -93,9 +80,6 @@ namespace FogSimulation
             CoreUtils.Destroy(_material);
         }
 
-        // ----------------------------------------------------------------
-        // Editor helpers (called by FogSimulationEditorWindow)
-        // ----------------------------------------------------------------
 #if UNITY_EDITOR
         public void ForceRebuildPass()
         {
