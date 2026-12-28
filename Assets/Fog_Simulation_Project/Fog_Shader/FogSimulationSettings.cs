@@ -215,5 +215,6 @@ namespace FogSimulation
         [Range(0f, 1f)] public float layerBlendHigh = 0.75f;
         [Range(0.5f, 3f)] public float upperRecoveryMul = 1.3f;
 
+
     }
 }
