@@ -17,7 +17,7 @@ Fog simulation System in real-time for Unity URP, featuring 2D fluid simulation 
 
 ## View Teaser
 
-![Teaser Fog Simulation Unity](https://www.youtube.com/watch?v=h2r7t8dCBPk)
+[Teaser Fog Simulation Unity](https://www.youtube.com/watch?v=h2r7t8dCBPk)
 
 ## Credits
 
