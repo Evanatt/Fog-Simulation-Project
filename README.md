@@ -1,9 +1,17 @@
-Fog-Simulation-Project
-Fog simulation System in real-time for Unity URP, featuring 2D fluid simulation, dynamic player interaction, and cinematic raymarched rendering.
+**Fog-Simulation-Project**
+Fog simulation System in real-time for Unity URP, featuring 2D fluid simulation and dynamic player interaction
 Key Features: 
--Real-time Navier-Stokes fluid simulation with vorticity confinement 
--Dynamic player interaction: footprints, wake trails, landing shockwaves 
--Dual-layer fog with shear for natural puff leaning 
--3-layer procedural noise with independent motion (rising/merging/splitting effect) 
--Full editor integration with live preview and presets 
--Optimized for performance: adaptive frame skipping, distance LOD, optional half-res composite  Perfect for stylized games, atmospheric scenes, and dynamic weather systems. No mesh required — use screen-space raymarching.
+-**Real-time Navier-Stokes fluid simulation with vorticity confinement**
+-**Dynamic player interaction: footprints, wake trails, landing shockwaves** 
+-**Dual-layer fog with shear for natural puff leaning** 
+-**3-layer procedural noise with independent motion** (rising/merging/splitting effect) 
+-**Full editor integration with live preview and presets** 
+-**Optimized for performance**: adaptive frame skipping, distance LOD, optional half-res composite  Perfect for stylized games, atmospheric scenes, and dynamic weather systems. No mesh required — use screen-space raymarching.
+
+
+## Credits
+
+- **Third Person Controller:** [Third Person Controller - Fly Mode](https://assetstore.unity.com/packages/templates/systems/3rd-person-controller-fly-mode-28647) by Vinicius Marques
+- **Terrain textures:** Evanatt (created in Substance Designer and Blender)
+- **Noise textures:** Evanatt (created in Substance Designer)
+- **Fluid simulation & raymarching system:** Evanatt + Qwen (IA)
