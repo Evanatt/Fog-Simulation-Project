@@ -11,14 +11,15 @@ Fog simulation System in real-time for Unity URP, featuring 2D fluid simulation 
 
 ## Requirements
 
-- Unity 6 (URP)
+- Unity 2022.3 LTS or higher
+- Universal Render Pipeline (URP) 14.0+
 
 ## View Teaser
 ![Teaser Fog Simulation Unity]([https://www.youtube.com/watch?v=YOUR_VIDEO_ID](https://www.youtube.com/watch?v=h2r7t8dCBPk&feature=youtu.be))
 
 ## Credits
 
-- **Third Person Controller:** [Third Person Controller - Fly Mode](https://assetstore.unity.com/packages/templates/systems/3rd-person-controller-fly-mode-28647) by Vinicius Marques
+- **For video Teaser: Third Person Controller:** [Third Person Controller - Fly Mode](https://assetstore.unity.com/packages/templates/systems/3rd-person-controller-fly-mode-28647) by Vinicius Marques
 - **Terrain textures:** Evanatt (created in Substance Designer and Blender)
 - **Noise textures:** Evanatt (created in Substance Designer)
 - **Fluid simulation & raymarching system:** Evanatt + Qwen (IA)
