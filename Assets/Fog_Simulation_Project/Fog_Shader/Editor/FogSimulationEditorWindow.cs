@@ -1,8 +1,3 @@
-// =============================================================================
-// FogSimulationEditorWindow.cs
-// Unity Editor Tool – Fog Simulation control panel
-// Menu: Window > Fog Simulation
-// =============================================================================
 using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
@@ -14,7 +9,13 @@ namespace FogSimulation.Editor
 {
     public class FogSimulationEditorWindow : EditorWindow
     {
+        #region State
         private Vector2 _scroll;
+        private bool _showPresets = true;
+        private bool _showZones = true;
+        private bool _showPaint = false;
+        private bool _showWalls = true;
+        private bool _showLight = true;
         private bool _showSimulation = true;
         private bool _showNoise = true;
         private bool _showWind = true;
@@ -23,36 +24,51 @@ namespace FogSimulation.Editor
         private bool _showWorld = true;
         private bool _showPlayer = true;
         private bool _showBufferPreview = true;
+        private bool _showPhysics = true;
+        private bool _showDualLayer = true;
+        private bool _showOptimization = true;
         private bool _showHelp = false;
 
         private static GUIStyle _headerStyle;
-        private static GUIStyle _sectionStyle;
-
-        private bool _showPhysics = true;
-        private bool _showOptimization = true;
-        private bool _showPresets = true;
-
-        private bool _showDualLayer = true;
-
-
         private static float _previewZoom = 0.25f;
-
-
 
         private const string PresetsFolder = "Assets/Fog_Simulation_Project/Fog_Shader/Presets";
         private string _newPresetName = "MyFogPreset";
+        private string _newPaintMaskName = "FogPaintMask";
+        private FogZoneShape _newZoneShape = FogZoneShape.Cylinder;
         private int _selectedPresetIndex = 0;
         private readonly List<FogSimulationPreset> _presets = new List<FogSimulationPreset>();
         private string[] _presetNames = new string[0];
-        // Open window
+        #endregion
+
+        #region WindowLifecycle
         [MenuItem("Window/Fog Simulation")]
         public static void Open()
         {
-            var w = GetWindow<FogSimulationEditorWindow>("🌫 Fog Simulation");
-            w.minSize = new Vector2(340, 500);
+            var w = GetWindow<FogSimulationEditorWindow>("Fog Simulation");
+            w.minSize = new Vector2(360, 520);
             w.Show();
         }
-        // GUI
+
+        private void OnEnable()
+        {
+            RefreshPresets();
+        }
+
+        private void OnFocus()
+        {
+            RefreshPresets();
+        }
+
+        private void OnDisable()
+        {
+            FogPaintTool.EnsureUnhooked();
+        }
+
+        private void OnInspectorUpdate() => Repaint();
+        #endregion
+
+        #region MainGui
         private void OnGUI()
         {
             InitStyles();
@@ -63,45 +79,54 @@ namespace FogSimulation.Editor
                 DrawNoFeatureWarning();
                 return;
             }
+
             var s = feature.settings;
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
-            // ---- Global toggle ----
-            EditorGUILayout.Space(4);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Label("Fog Enabled", GUILayout.Width(100));
-                bool newEnabled = EditorGUILayout.Toggle(s.enabled);
-                if (newEnabled != s.enabled)
-                {
-                    Undo.RecordObject(feature, "Toggle Fog");
-                    s.enabled = newEnabled;
-                    EditorUtility.SetDirty(feature);
-                }
-            }
-            EditorGUILayout.Space(6);
-            // ---- Presets ----
+
+            DrawTopToggles(feature, s);
+
             DrawSection("Presets", ref _showPresets, () =>
             {
                 DrawPresetsSection(feature, s);
             }, feature);
 
-            // ---- Sections ----
+            DrawSection("Fog Zones", ref _showZones, () =>
+            {
+                DrawZonesSection(feature, s);
+            }, feature);
+
+            DrawSection("Walls & Collisions", ref _showWalls, () =>
+            {
+                DrawWallsSection(feature, s);
+            }, feature);
+
+            DrawSection("Light Reaction", ref _showLight, () =>
+            {
+                DrawLightSection(s);
+            }, feature);
+
+            DrawSection("Paint Mask", ref _showPaint, () =>
+            {
+                DrawPaintControls(feature, s);
+            }, feature);
+
             DrawSection("Simulation", ref _showSimulation, () =>
             {
-                s.simulationResolution = EditorGUILayout.IntSlider("Resolution", s.simulationResolution, 128, 512);
                 s.curlStrength = EditorGUILayout.Slider("Curl Strength", s.curlStrength, 0f, 3f);
                 s.trailRecoveryRate = EditorGUILayout.Slider("Trail Recovery", s.trailRecoveryRate, 0.02f, 2f);
                 s.noiseDistortion = EditorGUILayout.Slider("Fluid Distortion", s.noiseDistortion, 0f, 1f);
+                s.fluidPersistence = EditorGUILayout.Slider("Fluid Persistence", s.fluidPersistence, 0f, 1f);
+                s.ambientEddies = EditorGUILayout.Slider("Ambient Eddies", s.ambientEddies, 0f, 3f);
             }, feature);
 
             DrawSection("Noise Texture", ref _showNoise, () =>
             {
-                s.noiseTexture = (Texture2D)EditorGUILayout.ObjectField(
-                    "Seamless Noise Tex", s.noiseTexture, typeof(Texture2D), false);
+                s.noiseTexture = (Texture2D)EditorGUILayout.ObjectField("Seamless Noise Tex", s.noiseTexture, typeof(Texture2D), false);
                 s.noiseScale = EditorGUILayout.Slider("Noise Scale", s.noiseScale, 0.5f, 10f);
                 s.noiseTiling = EditorGUILayout.Slider("Noise Tiling", s.noiseTiling, 0.5f, 10f);
-                EditorGUILayout.HelpBox(
-                    "No texture? The system uses procedural FBM automatically.", MessageType.Info);
+                s.billowStrength = EditorGUILayout.Slider("Billow Strength", s.billowStrength, 0f, 1f);
+                s.turbulenceSpeed = EditorGUILayout.Slider("Turbulence Speed", s.turbulenceSpeed, 0f, 3f);
+                EditorGUILayout.HelpBox("No texture? The system uses procedural FBM automatically.", MessageType.Info);
             }, feature);
 
             DrawSection("Wind", ref _showWind, () =>
@@ -112,38 +137,25 @@ namespace FogSimulation.Editor
 
             DrawSection("Fog Appearance", ref _showAppearance, () =>
             {
-                s.fogColor = EditorGUILayout.ColorField(new GUIContent("Fog Color (HDR)"),
-                                       s.fogColor, true, false, true);
+                s.fogColor = EditorGUILayout.ColorField(new GUIContent("Fog Color (HDR)"), s.fogColor, true, false, true);
                 s.fogDensity = EditorGUILayout.Slider("Density", s.fogDensity, 0f, 2.5f);
-                s.fogThreshold = EditorGUILayout.Slider("Threshold", s.fogThreshold, 0f, 0.9f);
+                s.fogThreshold = EditorGUILayout.Slider("Clearings (Threshold)", s.fogThreshold, 0f, 0.9f);
                 s.fogContrast = EditorGUILayout.Slider("Contrast", s.fogContrast, 0.1f, 10f);
                 s.windowFadeContrast = EditorGUILayout.Slider("Window Fade Contrast", s.windowFadeContrast, 0.1f, 10f);
-                EditorGUILayout.HelpBox(
-                "Contrast: global density curve (Beer-Lambert).\n" +
-                "Window Fade Contrast: how sharply the Follow Player area fades at edges.",
-                MessageType.Info);
-
-
                 s.fogSoftEdge = EditorGUILayout.Slider("Soft Edge", s.fogSoftEdge, 0.05f, 1f);
                 s.wakeRimStrength = EditorGUILayout.Slider("Wake Rim Pileup", s.wakeRimStrength, 0f, 2f);
             }, feature);
 
             DrawSection("Height Fog", ref _showHeight, () =>
             {
-                s.useTerrainFog = EditorGUILayout.Toggle("Follow Terrain", s.useTerrainFog);
                 s.fogNearDistance = EditorGUILayout.FloatField("Near Fade (m)", s.fogNearDistance);
                 s.fogFarDistance = EditorGUILayout.FloatField("Far Cutoff (m)", s.fogFarDistance);
-                EditorGUILayout.HelpBox(
-                    s.useTerrainFog
-                    ? "Fog sits on the terrain (depth-reconstructed). Floor Y is only the lower clamp."
-                    : "Flat slab: Floor Y → Floor Y + Height.", MessageType.Info);
-
                 s.fogFloorY = EditorGUILayout.FloatField("Floor Y (world)", s.fogFloorY);
                 s.fogHeight = EditorGUILayout.Slider("Height Thickness", s.fogHeight, 0.2f, 20f);
                 s.fogHeightFalloff = EditorGUILayout.Slider("Falloff Sharpness", s.fogHeightFalloff, 0.5f, 8f);
-
                 s.heightFromDensity = EditorGUILayout.Slider("Height From Density", s.heightFromDensity, 0f, 1f);
                 s.maxFogStep = EditorGUILayout.Slider("Max Fog Step (m)", s.maxFogStep, 0.1f, 2f);
+
                 EditorGUILayout.Space(4);
                 EditorGUILayout.LabelField("Volume Raymarching (Multi-Sample)", EditorStyles.boldLabel);
                 using (new EditorGUILayout.HorizontalScope())
@@ -168,28 +180,16 @@ namespace FogSimulation.Editor
                 {
                     s.simulationAreaSize = EditorGUILayout.Slider("Area Size (m)", s.simulationAreaSize, 5f, 128f);
                     s.texelsPerMeter = EditorGUILayout.Slider("Texels per Meter", s.texelsPerMeter, 8f, 64f);
-                    EditorGUILayout.CurveField("Density Curve", s.fogDensityCurve);
-                    EditorGUILayout.HelpBox(
-                        "X = densidad simulada (0=hueco, 1=lleno). Y = opacidad final.\n" +
-                        "Curva en S: hueco desaparece rápido, fondo saturado.\n" +
-                        "Curva baja a la izquierda: zonas grises se transparentan (lo que pedia con el heightmap).",
-                        MessageType.Info);
-
+                    s.fogDensityCurve = EditorGUILayout.CurveField("Density Curve", s.fogDensityCurve);
                     s.useSimulationBoundsForFog = EditorGUILayout.Toggle("Use Sim Bounds for Fog Range", s.useSimulationBoundsForFog);
-                    EditorGUILayout.HelpBox(
-                        s.useSimulationBoundsForFog
-                        ? "Fog range follows the simulation window (Area Size)."
-                        : "Fog range uses fixed World Min/Max.", MessageType.Info);
                 }
                 else
                 {
                     s.fogWorldMin = EditorGUILayout.Vector2Field("World Min (XZ)", s.fogWorldMin);
                     s.fogWorldMax = EditorGUILayout.Vector2Field("World Max (XZ)", s.fogWorldMax);
-
                     EditorGUILayout.HelpBox(
                         $"Coverage: {s.fogWorldMax.x - s.fogWorldMin.x:F0} x {s.fogWorldMax.y - s.fogWorldMin.y:F0} units",
                         MessageType.None);
-
                     if (GUILayout.Button("Set from Scene Terrain Bounds"))
                         AutoFitToTerrain(feature);
                 }
@@ -200,8 +200,7 @@ namespace FogSimulation.Editor
                 s.playerRadiusUV = EditorGUILayout.Slider("Radius (UV)", s.playerRadiusUV, 0.005f, 0.25f);
                 s.playerDisplacementStrength = EditorGUILayout.Slider("Push Strength", s.playerDisplacementStrength, 0f, 3f);
                 s.jumpImpactStrength = EditorGUILayout.Slider("Jump Shockwave", s.jumpImpactStrength, 0f, 5f);
-                EditorGUILayout.HelpBox(
-                    "Player is auto-detected by tag \"Player\" (works in Edit & Play mode).", MessageType.Info);
+                EditorGUILayout.HelpBox("Player is auto-detected by tag \"Player\".", MessageType.Info);
             }, feature);
 
             DrawSection("Live Buffer & Player Mask", ref _showBufferPreview, () =>
@@ -214,8 +213,6 @@ namespace FogSimulation.Editor
                 s.vorticityStrength = EditorGUILayout.Slider("Vorticity Confinement", s.vorticityStrength, 0f, 5f);
                 s.pressureIterations = EditorGUILayout.IntSlider("Pressure Iterations", s.pressureIterations, 0, 32);
                 s.divergenceStrength = EditorGUILayout.Slider("Divergence Source", s.divergenceStrength, 0f, 0.6f);
-                EditorGUILayout.HelpBox(
-                    "Pressure is warm-started between frames (no clear) so 4 iterations is usually enough.", MessageType.Info);
             }, feature);
 
             DrawSection("Dual Layer (Stacked Fog)", ref _showDualLayer, () =>
@@ -228,20 +225,13 @@ namespace FogSimulation.Editor
                     s.layerBlendLow = EditorGUILayout.Slider("Blend Low (height)", s.layerBlendLow, 0f, 1f);
                     s.layerBlendHigh = EditorGUILayout.Slider("Blend High (height)", s.layerBlendHigh, 0f, 1f);
                     s.upperRecoveryMul = EditorGUILayout.Slider("Upper Recovery Mul", s.upperRecoveryMul, 0.5f, 3f);
-                    EditorGUILayout.HelpBox(
-                        "Two density fields at two heights. The upper layer advects faster (Shear) so puffs lean.\n" +
-                        "Blend Low/High = height band where lower→upper crossfade.\n" +
-                        "Strength = how much the upper layer contributes. Recovery Mul = upper refills faster.",
-                        MessageType.Info);
-                }
-                else
-                {
-                    EditorGUILayout.HelpBox("Dual layer off: single-column fog (flat from the side).", MessageType.None);
                 }
             }, feature);
 
             DrawSection("Optimization", ref _showOptimization, () =>
             {
+                s.playModeFrameLimit = EditorGUILayout.IntSlider("Play Mode FPS Limit (0 = off)", s.playModeFrameLimit, 0, 240);
+                s.simulationRate = EditorGUILayout.IntSlider("Simulation Rate (Hz)", s.simulationRate, 20, 120);
                 s.velocityResolution = EditorGUILayout.IntSlider("Vel/Pressure Res", s.velocityResolution, 64, 256);
                 s.viewportLookAhead = EditorGUILayout.Slider("Viewport Look-Ahead", s.viewportLookAhead, 0f, 0.5f);
                 s.useDistanceSampleLOD = EditorGUILayout.Toggle("Distance Sample LOD", s.useDistanceSampleLOD);
@@ -249,46 +239,506 @@ namespace FogSimulation.Editor
                 s.adaptiveSimulation = EditorGUILayout.Toggle("Adaptive Frame Skip", s.adaptiveSimulation);
                 if (s.adaptiveSimulation)
                     s.frameBudgetMs = EditorGUILayout.Slider("Frame Budget (ms)", s.frameBudgetMs, 8f, 33f);
-
                 s.debugMode = EditorGUILayout.IntSlider("Debug View", s.debugMode, 0, 5);
             }, feature);
 
-            // ---- Quick actions ----
             EditorGUILayout.Space(10);
             EditorGUILayout.LabelField("Quick Actions", _headerStyle);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Add FogController to Scene"))
+                if (GUILayout.Button("Add FogController"))
                     AddFogControllerToScene();
                 if (GUILayout.Button("Rebuild Buffers"))
-                {
-#if UNITY_EDITOR
                     feature.ForceRebuildPass();
-#endif
-                }
             }
-            // ---- Help ----
+
             EditorGUILayout.Space(6);
             _showHelp = EditorGUILayout.Foldout(_showHelp, "Setup Guide", true);
             if (_showHelp)
             {
                 EditorGUILayout.HelpBox(
-                    "SETUP:\n" +
-                    "1. Open your URP Renderer asset (Settings/PC_Renderer)\n" +
-                    "2. Add Renderer Feature → Fog Simulation\n" +
-                    "3. Assign shader FogSimulation/FlatFog (or leave auto)\n" +
-                    "4. Add FogController.cs to any scene GameObject\n" +
-                    "5. Tag your character capsule as 'Player'\n" +
-                    "6. Adjust World Coverage to match terrain size\n\n" +
-                    "OPTIONAL: Provide a seamless noise texture for richer look.\n",
+                    "1. Open your URP Renderer asset and add Renderer Feature: Fog Simulation\n" +
+                    "2. Add FogController.cs to any scene GameObject\n" +
+                    "3. Tag your character as 'Player'\n" +
+                    "4. Use Fog Zones, Paint Mode, to control fog areas.\n" +
+                    "5. Enable Use Bounds as Collider on a zone to hold its fog inside.\n" +
+                    "6. In Walls & Collisions, turn on Collide with Walls and press Detect Walls.",
                     MessageType.Info);
             }
+
             EditorGUILayout.EndScrollView();
-            // Apply changes
+
             if (GUI.changed && feature != null)
                 EditorUtility.SetDirty(feature);
         }
-        // Helpers
+
+        private void DrawTopToggles(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            EditorGUILayout.Space(4);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label("Fog Enabled", GUILayout.Width(110));
+                bool newEnabled = EditorGUILayout.Toggle(s.enabled, GUILayout.Width(28));
+                if (newEnabled != s.enabled)
+                {
+                    Undo.RecordObject(feature, "Toggle Fog");
+                    s.enabled = newEnabled;
+                    EditorUtility.SetDirty(feature);
+                }
+
+                GUILayout.FlexibleSpace();
+
+                bool newPaint = GUILayout.Toggle(FogPaintTool.Enabled, "Enable Paint Mode", EditorStyles.miniButton, GUILayout.Width(140));
+                if (newPaint != FogPaintTool.Enabled)
+                {
+                    FogPaintTool.SetEnabled(newPaint, feature);
+                    if (newPaint)
+                    {
+                        _showPaint = true;
+                        s.enablePaintMask = true;
+                        EditorUtility.SetDirty(feature);
+                    }
+                }
+            }
+
+            bool editSim = EditorGUILayout.Toggle("Simulate in Edit Mode", s.simulateInEditMode);
+            if (editSim != s.simulateInEditMode)
+            {
+                Undo.RecordObject(feature, "Toggle Edit Mode Fog");
+                s.simulateInEditMode = editSim;
+                EditorUtility.SetDirty(feature);
+                SceneView.RepaintAll();
+            }
+            EditorGUILayout.Space(6);
+        }
+        #endregion
+
+        #region Fase1Sections
+        private void DrawZonesSection(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            s.useZones = EditorGUILayout.Toggle("Use Fog Zones", s.useZones);
+            s.zoneViewDistance = EditorGUILayout.Slider("Zone View Distance (m)", s.zoneViewDistance, 20f, 1000f);
+            if (!s.useZones && FogZone.Active.Count > 0)
+                EditorGUILayout.HelpBox("The scene has zones but Use Fog Zones is off.", MessageType.Warning);
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _newZoneShape = (FogZoneShape)EditorGUILayout.EnumPopup(_newZoneShape);
+                if (GUILayout.Button("Add Fog Zone"))
+                {
+                    AddFogZoneToScene(s, _newZoneShape);
+                    s.useZones = true;
+                    EditorUtility.SetDirty(feature);
+                }
+                if (GUILayout.Button("Select All", GUILayout.Width(80)) && FogZone.Active.Count > 0)
+                {
+                    var arr = new Object[FogZone.Active.Count];
+                    for (int i = 0; i < FogZone.Active.Count; i++)
+                        arr[i] = FogZone.Active[i].gameObject;
+                    Selection.objects = arr;
+                }
+            }
+
+            FogZone toRemove = null;
+            for (int i = 0; i < FogZone.Active.Count; i++)
+            {
+                FogZone z = FogZone.Active[i];
+                if (z == null) continue;
+
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        EditorGUILayout.LabelField(z.name, EditorStyles.boldLabel);
+                        if (GUILayout.Button("Focus", GUILayout.Width(48)))
+                        {
+                            Selection.activeGameObject = z.gameObject;
+                            if (SceneView.lastActiveSceneView != null)
+                                SceneView.lastActiveSceneView.Frame(z.GetWorldBounds(), false);
+                        }
+                        if (GUILayout.Button("X", GUILayout.Width(24)))
+                            toRemove = z;
+                    }
+                    FogZoneEditor.DrawZoneFields(z, false);
+                }
+            }
+
+            if (toRemove != null)
+            {
+                Undo.DestroyObjectImmediate(toRemove.gameObject);
+                GUIUtility.ExitGUI();
+            }
+
+            if (s.useZones && feature.ZoneMapPreviewTexture != null)
+            {
+                EditorGUILayout.Space(4);
+                DrawSmallPreview("Zone Map (R=Dens G=H B=ID A=Mask)", feature.ZoneMapPreviewTexture);
+            }
+        }
+
+        private void DrawPaintControls(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            s.enablePaintMask = EditorGUILayout.Toggle("Use Paint Mask", s.enablePaintMask);
+
+            bool paintToggle = EditorGUILayout.Toggle("Paint Mode Active", FogPaintTool.Enabled);
+            if (paintToggle != FogPaintTool.Enabled)
+            {
+                FogPaintTool.SetEnabled(paintToggle, feature);
+                if (paintToggle) s.enablePaintMask = true;
+            }
+
+            DrawFollowTerrain(feature, s);
+
+            s.paintTargetTag = EditorGUILayout.TextField("Paint Target Tag", s.paintTargetTag);
+            if (!string.IsNullOrWhiteSpace(s.paintTargetTag) && !FogPaintTool.TagExists(s.paintTargetTag))
+            {
+                EditorGUILayout.HelpBox($"Tag \"{s.paintTargetTag}\" does not exist in Project Settings.", MessageType.Warning);
+                if (GUILayout.Button($"Create Tag \"{s.paintTargetTag}\""))
+                    FogPaintTool.EnsureTag(s.paintTargetTag);
+            }
+
+            else if (!string.IsNullOrWhiteSpace(s.paintTargetTag) && GameObject.FindWithTag(s.paintTargetTag) == null)
+            {
+                Terrain terrain = Object.FindFirstObjectByType<Terrain>();
+                EditorGUILayout.HelpBox($"No object in the scene is tagged \"{s.paintTargetTag}\", so the brush has nothing to paint on.", MessageType.Warning);
+                if (terrain != null && GUILayout.Button($"Tag \"{terrain.name}\" as \"{s.paintTargetTag}\""))
+                    FogPaintTool.AssignTag(terrain.gameObject, s.paintTargetTag);
+            }
+
+            FogPaintTool.Mode = (FogPaintMode)EditorGUILayout.EnumPopup("Brush Mode", FogPaintTool.Mode);
+            FogPaintTool.BrushSizeMeters = EditorGUILayout.Slider("Brush Size (m)", FogPaintTool.BrushSizeMeters, 0.5f, 40f);
+            FogPaintTool.BrushOpacity = EditorGUILayout.Slider("Brush Opacity", FogPaintTool.BrushOpacity, 0.05f, 1f);
+            FogPaintTool.BrushHardness = EditorGUILayout.Slider("Brush Hardness", FogPaintTool.BrushHardness, 0f, 0.99f);
+            if (FogPaintTool.Mode == FogPaintMode.Density)
+            {
+                FogPaintTool.BrushDensity = EditorGUILayout.Slider("Density Multiplier", FogPaintTool.BrushDensity, 0f, FogPaintTool.MaxDensity);
+                EditorGUILayout.HelpBox("1 is the normal density. Above 1 thickens the fog under the brush, below 1 thins it.", MessageType.Info);
+            }
+
+            if (FogPaintTool.Mode == FogPaintMode.Add && FogPaintTool.IsMaskFull(s.paintMaskAsset))
+            {
+                EditorGUILayout.HelpBox("The mask is already full, so Add changes nothing. Empty it to paint fog from zero, or use Erase.", MessageType.Warning);
+                if (GUILayout.Button("Empty Mask and Paint from Zero"))
+                    FogPaintTool.FillPaintMask(s.paintMaskAsset, 0f);
+            }
+
+            EditorGUILayout.Space(3);
+            Texture2D prevAsset = s.paintMaskAsset;
+            s.paintMaskAsset = (Texture2D)EditorGUILayout.ObjectField("Paint Mask Asset", s.paintMaskAsset, typeof(Texture2D), false);
+            if (prevAsset != s.paintMaskAsset)
+                FogSimulationPass.MarkPaintMaskDirty();
+
+            s.paintResolution = EditorGUILayout.IntPopup("Asset Resolution", s.paintResolution >= 768 ? 1024 : 512, new[] { "512", "1024" }, new[] { 512, 1024 });
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _newPaintMaskName = EditorGUILayout.TextField("New Asset", _newPaintMaskName);
+                if (GUILayout.Button("Create", GUILayout.Width(64)))
+                {
+                    s.paintMaskAsset = FogPaintTool.CreatePaintMaskAsset(s, s.paintResolution, _newPaintMaskName, 0f);
+                    s.enablePaintMask = true;
+                    EditorUtility.SetDirty(feature);
+                }
+            }
+
+            s.paintWorldMin = EditorGUILayout.Vector2Field("Paint Min (XZ)", s.paintWorldMin);
+            s.paintWorldMax = EditorGUILayout.Vector2Field("Paint Max (XZ)", s.paintWorldMax);
+
+            float paintTexel = (s.paintWorldMax.x - s.paintWorldMin.x) / (s.paintMaskAsset != null ? s.paintMaskAsset.width : s.paintResolution);
+            EditorGUILayout.LabelField($"Detail: {paintTexel:F2} m per texel", EditorStyles.miniLabel);
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("Fit to Ground"))
+                {
+                    FogPaintTool.FitPaintBoundsToTargets(s);
+                    EditorUtility.SetDirty(feature);
+                    EditorApplication.delayCall += () => FogReliefBaker.BakeIfNeeded(feature);
+                }
+                if (GUILayout.Button("Fit to Zones") && FogPaintTool.FitPaintBoundsToZones(s))
+                {
+                    EditorUtility.SetDirty(feature);
+                    EditorApplication.delayCall += () => FogReliefBaker.BakeIfNeeded(feature);
+                }
+                if (GUILayout.Button("Fill 1"))
+                    FogPaintTool.FillPaintMask(s.paintMaskAsset, 1f);
+                if (GUILayout.Button("Clear 0"))
+                    FogPaintTool.FillPaintMask(s.paintMaskAsset, 0f);
+            }
+
+            bool prevSmooth = s.smoothPaintEdges;
+            s.smoothPaintEdges = EditorGUILayout.Toggle("Smooth Edges (Gaussian)", s.smoothPaintEdges);
+            if (s.smoothPaintEdges)
+            {
+                float prevRad = s.paintSmoothRadius;
+                s.paintSmoothRadius = EditorGUILayout.Slider("Smooth Radius", s.paintSmoothRadius, 0.5f, 4f);
+                if (!Mathf.Approximately(prevRad, s.paintSmoothRadius) || prevSmooth != s.smoothPaintEdges)
+                    FogSimulationPass.MarkPaintMaskDirty();
+            }
+
+            if (s.paintMaskAsset != null)
+            {
+                EditorGUILayout.Space(4);
+                Texture preview = feature.PaintMaskPreviewTexture != null ? feature.PaintMaskPreviewTexture : s.paintMaskAsset;
+                DrawSmallPreview("Paint Mask Preview", preview);
+            }
+        }
+
+        private static readonly GUIContent[] s_WallDetailLabels =
+        {
+            new GUIContent("Fine (0.12 m)"), new GUIContent("Normal (0.25 m)"), new GUIContent("Coarse (0.5 m)"), new GUIContent("Very Coarse (1 m)")
+        };
+        private static readonly float[] s_WallDetailValues = { 0.125f, 0.25f, 0.5f, 1f };
+
+        private static void DrawLightSection(FogSimulationSettings s)
+        {
+            s.enableLightReaction = EditorGUILayout.ToggleLeft(
+                new GUIContent("React to Light", "The amount of fog changes with the light it receives."),
+                s.enableLightReaction, EditorStyles.boldLabel);
+
+            if (!s.enableLightReaction)
+            {
+                EditorGUILayout.HelpBox("Off: light does not change the amount of fog.", MessageType.None);
+                return;
+            }
+
+            s.lightMode = (FogLightMode)EditorGUILayout.EnumPopup(
+                new GUIContent("Where There Is Light", "Thin clears the fog in bright areas. Thicken keeps it in bright areas and clears it in the dark."), s.lightMode);
+            s.lightInfluence = EditorGUILayout.Slider(
+                new GUIContent("Strength", "How much fog the light can remove. At 1 it removes all of it."), s.lightInfluence, 0f, 1f);
+            s.lightThreshold = EditorGUILayout.Slider(
+                new GUIContent("Starts At", "Light below this level does not change the fog."), s.lightThreshold, 0f, 5f);
+            s.lightFull = Mathf.Max(EditorGUILayout.Slider(
+                new GUIContent("Full Effect At", "Light level where the effect reaches its full strength."), s.lightFull, 0.05f, 10f), s.lightThreshold + 0.05f);
+
+            EditorGUILayout.Space(2f);
+            s.lightUseDirectional = EditorGUILayout.Toggle(
+                new GUIContent("Directional Lights", "Includes the sun. Turn it off so that only Point and Spot lights change the fog."), s.lightUseDirectional);
+            if (s.lightUseDirectional)
+                s.lightUseShadows = EditorGUILayout.Toggle(
+                    new GUIContent("Sun Shadows", "Fog in the shadow of an object is not affected by the sun."), s.lightUseShadows);
+
+            EditorGUILayout.HelpBox("Uses Directional, Point and Spot lights with their cookies, up to 12 at a time. Shadows only work for the main Directional light.", MessageType.Info);
+        }
+
+        private static void DrawWallsSection(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            s.enableWalls = EditorGUILayout.ToggleLeft(
+                new GUIContent("Collide with Walls", "The fog stops at walls, flows around them and splashes when something pushes it against them."),
+                s.enableWalls, EditorStyles.boldLabel);
+
+            if (!s.enableWalls)
+            {
+                EditorGUILayout.HelpBox("Off: the fog passes through walls. Turn this on to make it hit them, pile up and climb.", MessageType.None);
+                return;
+            }
+
+            DrawWallDetection(feature, s);
+            DrawWallReaction(s);
+            DrawWallClimb(s);
+            DrawZoneEdges();
+        }
+
+        private static void DrawWallDetection(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField("1. Find the walls", EditorStyles.boldLabel);
+                DrawWallStatus(s);
+
+                int layers = EditorGUILayout.MaskField(
+                    new GUIContent("Layers", "Only colliders on these layers count as walls."),
+                    UnityEditorInternal.InternalEditorUtility.LayerMaskToConcatenatedLayersMask(s.wallMask),
+                    UnityEditorInternal.InternalEditorUtility.layers);
+                s.wallMask = UnityEditorInternal.InternalEditorUtility.ConcatenatedLayersMaskToLayerMask(layers);
+
+                s.wallMinHeight = EditorGUILayout.Slider(
+                    new GUIContent("Ignore Below (m)", "Objects lower than this do not stop the fog, such as steps or small rocks."),
+                    s.wallMinHeight, 0.1f, 3f);
+
+                int detail = 0;
+                for (int i = 1; i < s_WallDetailValues.Length; i++)
+                {
+                    if (Mathf.Abs(s_WallDetailValues[i] - s.wallDetail) < Mathf.Abs(s_WallDetailValues[detail] - s.wallDetail)) detail = i;
+                }
+                detail = EditorGUILayout.Popup(new GUIContent("Detail", "Finer detail follows thin walls better and takes longer to detect. It does not make the game slower."), detail, s_WallDetailLabels);
+                s.wallDetail = s_WallDetailValues[detail];
+
+                if (GUILayout.Button(s.wallMapAsset == null ? "Detect Walls" : "Detect Walls Again", GUILayout.Height(28)))
+                {
+                    EditorApplication.delayCall += () =>
+                    {
+                        if (FogWallBaker.Bake(feature)) FogWallOverlay.Visible = true;
+                        UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+                    };
+                }
+
+                using (new EditorGUI.DisabledScope(s.wallMapAsset == null))
+                    FogWallOverlay.Visible = EditorGUILayout.Toggle(new GUIContent("Show in Scene View", "Draws the detected walls in orange."), FogWallOverlay.Visible);
+            }
+        }
+
+        private static void DrawWallStatus(FogSimulationSettings s)
+        {
+            if (!FogWallBaker.TryGetArea(s, out Vector2 min, out Vector2 max))
+            {
+                EditorGUILayout.HelpBox("Add a Fog Zone first: walls are detected only where there are zones.", MessageType.Warning);
+                return;
+            }
+
+            float size = max.x - min.x;
+            float texel = size / FogWallBaker.ResolutionFor(s, size);
+            if (texel > s.wallDetail * 1.1f)
+                EditorGUILayout.HelpBox($"The fog area is {size:F0} m wide, so the finest detail possible is {texel:F2} m. Walls look thicker than they are.", MessageType.Info);
+
+            if (s.wallMapAsset == null)
+            {
+                EditorGUILayout.HelpBox("No walls detected yet. Press Detect Walls. Objects need a Collider to be found.", MessageType.Warning);
+                return;
+            }
+
+            if (!FogWallBaker.CoversArea(s))
+                EditorGUILayout.HelpBox("A zone is outside the detected area. Detect the walls again.", MessageType.Warning);
+            else if (s.wallCoverage <= 0f)
+                EditorGUILayout.HelpBox($"No walls found. Check that they have a Collider, that their layer is selected, that they are not tagged \"{s.paintTargetTag}\", and that they are taller than Ignore Below.", MessageType.Warning);
+            else if (s.wallCoverage > 0.6f)
+                EditorGUILayout.HelpBox($"{s.wallCoverage * 100f:F0}% of the area counts as wall. The floor is probably being detected: tag it \"{s.paintTargetTag}\" or raise Ignore Below.", MessageType.Warning);
+            else
+                EditorGUILayout.HelpBox($"Walls ready: {s.wallCoverage * 100f:F1}% of a {s.wallWorldMax.x - s.wallWorldMin.x:F0} m area. Detect again after moving or adding walls.", MessageType.Info);
+        }
+
+        private static void DrawWallReaction(FogSimulationSettings s)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField("2. How the fog reacts", EditorStyles.boldLabel);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("Soft", EditorStyles.miniButtonLeft)) ApplyWallStyle(s, 0.15f, 0.5f, 1.2f, 0.8f, 0.7f);
+                    if (GUILayout.Button("Natural", EditorStyles.miniButtonMid)) ApplyWallStyle(s, 0.35f, 1f, 2.5f, 1f, 1f);
+                    if (GUILayout.Button("Dramatic", EditorStyles.miniButtonRight)) ApplyWallStyle(s, 0.7f, 2f, 4.5f, 1.4f, 1.3f);
+                }
+                s.wallBounce = EditorGUILayout.Slider(new GUIContent("Splash", "How strongly the fog bounces and bursts when it is pushed against a wall."), s.wallBounce, 0f, 1f);
+                s.wallPileUp = EditorGUILayout.Slider(new GUIContent("Pile Up", "How much fog gathers on the side the wind hits, and how much it clears on the sheltered side."), s.wallPileUp, 0f, 3f);
+            }
+        }
+
+        private static void ApplyWallStyle(FogSimulationSettings s, float bounce, float pileUp, float height, float width, float speed)
+        {
+            s.wallBounce = bounce;
+            s.wallPileUp = pileUp;
+            s.wallClimbHeight = height;
+            s.wallClimbWidth = width;
+            s.wallClimbSpeed = speed;
+            GUI.changed = true;
+        }
+
+        private static void DrawWallClimb(FogSimulationSettings s)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                s.enableWallClimb = EditorGUILayout.ToggleLeft(
+                    new GUIContent("3. Wall Climbing", "The fog bursts up a wall only where something pushes it, such as the player, a landing or a strong wind, and then it falls and fades."),
+                    s.enableWallClimb, EditorStyles.boldLabel);
+                if (!s.enableWallClimb) return;
+
+                s.wallClimbHeight = EditorGUILayout.Slider(new GUIContent("Wall Climb Height (m)", "How high the strongest splash can reach. It does not change the rest of the fog, and it never goes over the top of the wall."), s.wallClimbHeight, 0.1f, 6f);
+                s.wallClimbWidth = EditorGUILayout.Slider(new GUIContent("Thickness (m)", "How far the splash spreads away from the wall."), s.wallClimbWidth, 0.2f, 4f);
+                s.wallClimbSpeed = EditorGUILayout.Slider(new GUIContent("Motion", "How fast the splash rises, falls and fades."), s.wallClimbSpeed, 0f, 3f);
+            }
+        }
+
+        private static void DrawZoneEdges()
+        {
+            if (FogZone.Active.Count == 0) return;
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.LabelField(new GUIContent("4. Solid Fog Zone edges", "A solid edge holds the fog inside the zone, like an invisible wall."), EditorStyles.boldLabel);
+                    if (GUILayout.Button("All", EditorStyles.miniButtonLeft, GUILayout.Width(40))) SetZoneEdges(true);
+                    if (GUILayout.Button("None", EditorStyles.miniButtonRight, GUILayout.Width(44))) SetZoneEdges(false);
+                }
+
+                for (int i = 0; i < FogZone.Active.Count; i++)
+                {
+                    FogZone zone = FogZone.Active[i];
+                    if (zone == null) continue;
+                    bool solid = EditorGUILayout.Toggle(zone.name, zone.useBoundsAsCollider);
+                    if (solid != zone.useBoundsAsCollider) SetZoneEdge(zone, solid);
+                }
+            }
+        }
+
+        private static void SetZoneEdges(bool solid)
+        {
+            for (int i = 0; i < FogZone.Active.Count; i++)
+            {
+                if (FogZone.Active[i] != null) SetZoneEdge(FogZone.Active[i], solid);
+            }
+        }
+
+        private static void SetZoneEdge(FogZone zone, bool solid)
+        {
+            Undo.RecordObject(zone, "Solid Fog Zone Edge");
+            zone.useBoundsAsCollider = solid;
+            EditorUtility.SetDirty(zone);
+        }
+
+        private static void DrawFollowTerrain(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            bool follow = EditorGUILayout.Toggle(new GUIContent("Follow Terrain", "Warps the fog so it rests on the relief of the painted ground."), s.useTerrainFog);
+            if (follow != s.useTerrainFog)
+                FogPaintTool.SetFollowTerrain(feature, follow);
+            if (!s.useTerrainFog || s.paintMaskAsset == null) return;
+
+            bool current = FogReliefBaker.IsCurrent(s);
+            if (!current)
+                EditorGUILayout.HelpBox("The relief does not match this paint area yet. Bake it to warp the fog over the ground.", MessageType.Warning);
+            else if (s.reliefMaxY - s.reliefMinY < 0.01f)
+                EditorGUILayout.HelpBox($"No relief was found on objects tagged \"{s.paintTargetTag}\".", MessageType.Warning);
+            else
+                EditorGUILayout.LabelField($"Relief: {s.reliefMinY:F1} m to {s.reliefMaxY:F1} m", EditorStyles.miniLabel);
+
+            if (GUILayout.Button(current ? "Rebake Relief" : "Bake Relief"))
+                EditorApplication.delayCall += () => FogReliefBaker.Bake(feature);
+        }
+
+        private static void DrawSmallPreview(string label, Texture tex)
+        {
+            EditorGUILayout.LabelField(label, EditorStyles.miniLabel);
+            float size = Mathf.Min(EditorGUIUtility.currentViewWidth - 70f, 150f);
+            Rect rect = GUILayoutUtility.GetRect(size, size, GUILayout.ExpandWidth(false));
+            rect.x += (EditorGUIUtility.currentViewWidth - size) * 0.5f - 12f;
+            EditorGUI.DrawPreviewTexture(rect, tex, null, ScaleMode.ScaleToFit);
+        }
+
+        private static void AddFogZoneToScene(FogSimulationSettings s, FogZoneShape shape)
+        {
+            Vector3 spawnPos = new Vector3(0f, s.fogFloorY, 0f);
+            SceneView view = SceneView.lastActiveSceneView;
+            if (view != null)
+            {
+                Transform cam = view.camera.transform;
+                if (Physics.Raycast(cam.position, cam.forward, out RaycastHit hit, 2000f, ~0, QueryTriggerInteraction.Ignore))
+                    spawnPos = hit.point;
+                else
+                    spawnPos = new Vector3(view.pivot.x, s.fogFloorY, view.pivot.z);
+            }
+
+            var go = new GameObject($"FogZone_{FogZone.Active.Count + 1}");
+            go.transform.position = spawnPos;
+            var zone = go.AddComponent<FogZone>();
+            zone.minHeight = 0f;
+            zone.maxHeight = Mathf.Max(s.fogHeight, 2f);
+            zone.SetShape(shape);
+
+            Undo.RegisterCreatedObjectUndo(go, "Add Fog Zone");
+            Selection.activeGameObject = go;
+        }
+        #endregion
+
+        #region Helpers
         private void DrawHeader(FogSimulationFeature feature)
         {
             EditorGUILayout.Space(4);
@@ -299,7 +749,7 @@ namespace FogSimulation.Editor
                 if (feature != null)
                 {
                     bool on = feature.settings.enabled;
-                    string label = on ? "● ON" : "○ OFF";
+                    string label = on ? "ON" : "OFF";
                     GUIStyle style = new GUIStyle(EditorStyles.miniLabel)
                     {
                         normal = { textColor = on ? Color.green : Color.gray }
@@ -308,22 +758,22 @@ namespace FogSimulation.Editor
                 }
             }
         }
+
         private void DrawNoFeatureWarning()
         {
             EditorGUILayout.Space(10);
             EditorGUILayout.HelpBox(
-                "FogSimulationFeature not found in any active URP Renderer.\n\n" +
-                "Open your URP Renderer asset and add:\n" +
-                "Renderer Features → (+) → Fog Simulation",
+                "FogSimulationFeature not found in any active URP Renderer.\n" +
+                "Open your URP Renderer asset and add Renderer Features -> Fog Simulation.",
                 MessageType.Warning);
 
             if (GUILayout.Button("Open PC_Renderer asset"))
             {
-                var asset = AssetDatabase.LoadAssetAtPath<ScriptableObject>(
-                    "Assets/Settings/PC_Renderer.asset");
+                var asset = AssetDatabase.LoadAssetAtPath<ScriptableObject>("Assets/Settings/PC_Renderer.asset");
                 if (asset) Selection.activeObject = asset;
             }
         }
+
         private void DrawSection(string title, ref bool foldout, System.Action body, FogSimulationFeature feature)
         {
             EditorGUILayout.Space(4);
@@ -343,22 +793,19 @@ namespace FogSimulation.Editor
         private static FogSimulationFeature FindFogFeature()
         {
             var pipelineAsset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
-            if (pipelineAsset != null)
+            if (pipelineAsset != null && pipelineAsset.rendererDataList != null)
             {
-                var renderers = pipelineAsset.rendererDataList;
-                if (renderers != null)
+                foreach (var renderer in pipelineAsset.rendererDataList)
                 {
-                    foreach (var renderer in renderers)
+                    if (renderer == null) continue;
+                    foreach (var feature in renderer.rendererFeatures)
                     {
-                        if (renderer == null) continue;
-                        foreach (var feature in renderer.rendererFeatures)
-                        {
-                            if (feature is FogSimulationFeature fog)
-                                return fog;
-                        }
+                        if (feature is FogSimulationFeature fog)
+                            return fog;
                     }
                 }
             }
+
             string[] guids = AssetDatabase.FindAssets("t:UniversalRendererData", new[] { "Assets/Settings" });
             foreach (string guid in guids)
             {
@@ -374,13 +821,13 @@ namespace FogSimulation.Editor
 
             return null;
         }
+
         private static void AutoFitToTerrain(FogSimulationFeature feature)
         {
             var terrain = Object.FindFirstObjectByType<Terrain>();
             if (terrain == null)
             {
-                EditorUtility.DisplayDialog("Fog Simulation",
-                    "No Terrain found in the active scene.", "OK");
+                EditorUtility.DisplayDialog("Fog Simulation", "No Terrain found in the active scene.", "OK");
                 return;
             }
 
@@ -389,9 +836,7 @@ namespace FogSimulation.Editor
             feature.settings.fogWorldMin = new Vector2(pos.x, pos.z);
             feature.settings.fogWorldMax = new Vector2(pos.x + td.size.x, pos.z + td.size.z);
             feature.settings.fogFloorY = pos.y;
-
             EditorUtility.SetDirty(feature);
-            Debug.Log($"[FogSimulation] Bounds set to {feature.settings.fogWorldMin} → {feature.settings.fogWorldMax}");
         }
 
         private static void AddFogControllerToScene()
@@ -400,7 +845,6 @@ namespace FogSimulation.Editor
             if (existing != null)
             {
                 Selection.activeGameObject = existing.gameObject;
-                Debug.Log("[FogSimulation] FogController already in scene.");
                 return;
             }
 
@@ -408,16 +852,16 @@ namespace FogSimulation.Editor
             go.AddComponent<FogController>();
             Undo.RegisterCreatedObjectUndo(go, "Add FogController");
             Selection.activeGameObject = go;
-            Debug.Log("[FogSimulation] FogController added to scene.");
         }
+
         private static void DrawBufferPreview(FogSimulationFeature feature, FogSimulationSettings s)
         {
             if (feature.HasPlayer)
                 EditorGUILayout.HelpBox(
-                    $"Player: {feature.PlayerName}  |  UV: ({feature.LastPlayerUV.x:F3}, {feature.LastPlayerUV.y:F3})  |  Speed: {feature.LastPlayerSpeed:F2}",
+                    $"Player: {feature.PlayerName} | UV: ({feature.LastPlayerUV.x:F3}, {feature.LastPlayerUV.y:F3}) | Speed: {feature.LastPlayerSpeed:F2}",
                     MessageType.None);
             else
-                EditorGUILayout.HelpBox("No Player detected! Tag your character as \"Player\".", MessageType.Warning);
+                EditorGUILayout.HelpBox("No Player detected. The fog runs without interaction. Tag your character as \"Player\" to push it.", MessageType.Info);
 
             Texture tex = feature.DensityPreviewTexture;
             if (tex == null)
@@ -447,12 +891,10 @@ namespace FogSimulation.Editor
             Handles.DrawSolidDisc(center, Vector3.forward, 2.5f);
             Handles.color = prev;
             Handles.EndGUI();
-
-            EditorGUILayout.HelpBox("Zoom al área del player. Azul = niebla, negro = hueco/trail.", MessageType.None);
         }
-        private void OnEnable() => RefreshPresets();
-        private void OnFocus() => RefreshPresets();
+        #endregion
 
+        #region Presets
         private void DrawPresetsSection(FogSimulationFeature feature, FogSimulationSettings s)
         {
             if (_presets.Count > 0)
@@ -467,6 +909,7 @@ namespace FogSimulation.Editor
                         {
                             Undo.RecordObject(feature, "Apply Fog Preset");
                             _presets[_selectedPresetIndex].ApplyTo(s);
+                            FogSimulationPass.MarkPaintMaskDirty();
                             EditorUtility.SetDirty(feature);
                             GUI.changed = true;
                         }
@@ -482,13 +925,13 @@ namespace FogSimulation.Editor
                             AssetDatabase.SaveAssets();
                         }
                     }
-                    if (GUILayout.Button("↻", GUILayout.Width(24)))
+                    if (GUILayout.Button("R", GUILayout.Width(24)))
                         RefreshPresets();
                 }
             }
             else
             {
-                EditorGUILayout.HelpBox("No presets saved yet. Name your current look below and click Save.", MessageType.Info);
+                EditorGUILayout.HelpBox("No presets saved yet.", MessageType.Info);
             }
 
             EditorGUILayout.Space(3);
@@ -534,7 +977,6 @@ namespace FogSimulation.Editor
 
             RefreshPresets();
             _selectedPresetIndex = Mathf.Max(0, _presets.IndexOf(preset));
-            Debug.Log($"[FogSimulation] Saved preset to {assetPath}");
         }
 
         private static void EnsureFolderExists(string folderPath)
@@ -562,6 +1004,6 @@ namespace FogSimulation.Editor
                 };
             }
         }
-        private void OnInspectorUpdate() => Repaint();
+        #endregion
     }
 }

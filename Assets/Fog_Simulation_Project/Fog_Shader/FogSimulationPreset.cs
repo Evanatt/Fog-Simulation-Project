@@ -1,9 +1,3 @@
-// =============================================================================
-// FogSimulationPreset.cs
-// ScriptableObject preset storing a full snapshot of FogSimulationSettings.
-// Stored inside Assets/Fog_Simulation_Project/Fog_Shader/Presets/ so presets
-// ship with the project / package for the community.
-// =============================================================================
 using UnityEngine;
 
 namespace FogSimulation
@@ -16,14 +10,58 @@ namespace FogSimulation
 
         public FogSimulationSettings settings = new FogSimulationSettings();
 
-        /// <summary>Copies all settings from this preset into target.</summary>
         public void ApplyTo(FogSimulationSettings target)
         {
             if (target == null || settings == null) return;
+            bool useZones = target.useZones;
+            bool enablePaintMask = target.enablePaintMask;
+            Texture2D paintMask = target.paintMaskAsset;
+            string paintTag = target.paintTargetTag;
+            int paintResolution = target.paintResolution;
+            Vector2 paintMin = target.paintWorldMin;
+            Vector2 paintMax = target.paintWorldMax;
+            bool useTerrainFog = target.useTerrainFog;
+            Texture2D reliefMap = target.reliefMapAsset;
+            Vector2 reliefMin = target.reliefWorldMin;
+            Vector2 reliefMax = target.reliefWorldMax;
+            float reliefMinY = target.reliefMinY;
+            float reliefMaxY = target.reliefMaxY;
+
+            bool enableWalls = target.enableWalls;
+            LayerMask wallMask = target.wallMask;
+            float wallMinHeight = target.wallMinHeight;
+            float wallDetail = target.wallDetail;
+            Texture2D wallMap = target.wallMapAsset;
+            Vector2 wallMin = target.wallWorldMin;
+            Vector2 wallMax = target.wallWorldMax;
+            float wallCoverage = target.wallCoverage;
+
             CopySettings(settings, target);
+
+            target.enableWalls = enableWalls;
+            target.wallMask = wallMask;
+            target.wallMinHeight = wallMinHeight;
+            target.wallDetail = wallDetail;
+            target.wallMapAsset = wallMap;
+            target.wallWorldMin = wallMin;
+            target.wallWorldMax = wallMax;
+            target.wallCoverage = wallCoverage;
+
+            target.useZones = useZones;
+            target.enablePaintMask = enablePaintMask;
+            target.paintMaskAsset = paintMask;
+            target.paintTargetTag = paintTag;
+            target.paintResolution = paintResolution;
+            target.paintWorldMin = paintMin;
+            target.paintWorldMax = paintMax;
+            target.useTerrainFog = useTerrainFog;
+            target.reliefMapAsset = reliefMap;
+            target.reliefWorldMin = reliefMin;
+            target.reliefWorldMax = reliefMax;
+            target.reliefMinY = reliefMinY;
+            target.reliefMaxY = reliefMaxY;
         }
 
-        /// <summary>Captures all settings from source into this preset.</summary>
         public void CaptureFrom(FogSimulationSettings source)
         {
             if (source == null) return;
@@ -34,8 +72,10 @@ namespace FogSimulation
         public static void CopySettings(FogSimulationSettings src, FogSimulationSettings dst)
         {
             JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(src), dst);
-            // Explicitly copy Object / AnimationCurve references so they are never lost
             dst.noiseTexture = src.noiseTexture;
+            dst.paintMaskAsset = src.paintMaskAsset;
+            dst.reliefMapAsset = src.reliefMapAsset;
+            dst.wallMapAsset = src.wallMapAsset;
             if (src.fogDensityCurve != null)
                 dst.fogDensityCurve = new AnimationCurve(src.fogDensityCurve.keys);
         }
