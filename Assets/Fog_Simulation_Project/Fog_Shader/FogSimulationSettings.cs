@@ -22,6 +22,7 @@ namespace FogSimulation
         #region Global
         [Header("Global")]
         public bool enabled = true;
+        public bool simulateInEditMode = false;
         #endregion
 
         #region Simulation
@@ -121,6 +122,9 @@ namespace FogSimulation
         #region Zones
         [Header("Fog Zones")]
         public bool useZones = false;
+
+        [Range(20f, 1000f)]
+        public float zoneViewDistance = 250f;
         #endregion
 
         #region PaintMask

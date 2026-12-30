@@ -29,6 +29,7 @@ namespace FogSimulation
         private Collider _col;
         private Vector3 _prevPos;
         private bool _hasPrev;
+        private Vector3 _velocity;
         #endregion
 
         #region Lifecycle
@@ -39,6 +40,23 @@ namespace FogSimulation
             _rb = GetComponentInParent<Rigidbody>();
             _col = GetComponent<Collider>();
             _hasPrev = false;
+            _velocity = Vector3.zero;
+        }
+
+        private void LateUpdate()
+        {
+            Vector3 pos = transform.position;
+            float dt = Time.deltaTime;
+            Vector3 v = Vector3.zero;
+
+            if (_rb != null && !_rb.isKinematic)
+                v = _rb.linearVelocity;
+            else if (_hasPrev && dt > 1e-5f)
+                v = (pos - _prevPos) / dt;
+
+            _prevPos = pos;
+            _hasPrev = true;
+            _velocity = v.sqrMagnitude < 0.01f ? Vector3.zero : v;
         }
 
         private void OnDisable()
@@ -80,30 +98,7 @@ namespace FogSimulation
             return (y + r) >= fogFloorY && (y - r) <= fogTopY;
         }
 
-        public Vector3 WorldVel
-        {
-            get
-            {
-                if (_rb != null && !_rb.isKinematic)
-                {
-                    Vector3 vel = _rb.linearVelocity;
-                    if (vel.magnitude < 0.1f)
-                        return Vector3.zero;
-                    return vel;
-                }
-
-                Vector3 v = _hasPrev
-                    ? (transform.position - _prevPos) / Mathf.Max(Time.deltaTime, 1e-4f)
-                    : Vector3.zero;
-                _prevPos = transform.position;
-                _hasPrev = true;
-
-                if (v.magnitude < 0.1f)
-                    return Vector3.zero;
-
-                return v;
-            }
-        }
+        public Vector3 WorldVel => _velocity;
         #endregion
     }
 }

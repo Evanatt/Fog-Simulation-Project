@@ -13,7 +13,7 @@ namespace FogSimulation
         private const int MAX_SPLATS = 24;
         private const int MAX_OBSTACLES = 24;
         private const int MAX_ZONES = 32;
-        private const int MAX_BOUNDARIES = 32;
+        private const int MAX_ZONE_SEGMENTS = 256;
 
         private struct ColliderCandidate
         {
@@ -26,14 +26,7 @@ namespace FogSimulation
         {
             public float distSq;
             public FogZone zone;
-            public float u, v, rUV;
-        }
-
-        private struct BoundaryCandidate
-        {
-            public float distSq;
-            public Vector4 data;
-            public Vector4 rot;
+            public Bounds bounds;
         }
         #endregion
 
@@ -41,22 +34,22 @@ namespace FogSimulation
         private readonly Vector4[] _splatPos = new Vector4[MAX_SPLATS];
         private readonly Vector4[] _splatVel = new Vector4[MAX_SPLATS];
         private readonly Vector4[] _obstaclePos = new Vector4[MAX_OBSTACLES];
-        private readonly Vector4[] _zonePosRad = new Vector4[MAX_ZONES];
+        private readonly Vector4[] _zoneShape = new Vector4[MAX_ZONES];
+        private readonly Vector4[] _zoneExtent = new Vector4[MAX_ZONES];
         private readonly Vector4[] _zoneHeights = new Vector4[MAX_ZONES];
-        private readonly Vector4[] _boundaryData = new Vector4[MAX_BOUNDARIES];
-        private readonly Vector4[] _boundaryRot = new Vector4[MAX_BOUNDARIES];
+        private readonly Vector4[] _zoneWind = new Vector4[MAX_ZONES];
+        private readonly Vector4[] _zoneBoundsMin = new Vector4[MAX_ZONES];
+        private readonly Vector4[] _zoneBoundsMax = new Vector4[MAX_ZONES];
+        private readonly Vector4[] _zoneSegments = new Vector4[MAX_ZONE_SEGMENTS];
 
         private readonly Plane[] _frustumPlanes = new Plane[6];
-        private readonly Collider[] _boundaryOverlapBuffer = new Collider[64];
 
         private readonly List<ColliderCandidate> _obstacleCandidates = new List<ColliderCandidate>(32);
         private readonly List<ColliderCandidate> _splatCandidates = new List<ColliderCandidate>(32);
         private readonly List<ZoneCandidate> _zoneCandidates = new List<ZoneCandidate>(32);
-        private readonly List<BoundaryCandidate> _boundaryCandidates = new List<BoundaryCandidate>(32);
 
         private static readonly Comparison<ColliderCandidate> s_CompareByDist = (a, b) => a.distSq.CompareTo(b.distSq);
         private static readonly Comparison<ZoneCandidate> s_CompareZonesByDist = (a, b) => a.distSq.CompareTo(b.distSq);
-        private static readonly Comparison<BoundaryCandidate> s_CompareBoundariesByDist = (a, b) => a.distSq.CompareTo(b.distSq);
 
         private float _lastSimRealtime = -1f;
         private Vector2 _simCenterXZ;
@@ -84,9 +77,13 @@ namespace FogSimulation
 
         private int _activeZoneCount;
         private float _zonesMaxY;
-        private int _activeBoundaryCount;
-        private int _lastBoundaryLayerIndex = -2;
-        private bool _boundaryLayerMissing;
+        private float _zonesMinY;
+        private Vector4 _zoneFarMin;
+        private Vector4 _zoneFarMax = new Vector4(1f, 1f, 0f, 0f);
+
+        private Camera _driverCamera;
+        private int _driverPriority;
+        private float _driverLastSeen = -10f;
         #endregion
 
         #region DebugAndPublicState
@@ -96,68 +93,103 @@ namespace FogSimulation
         public float DebugPlayerSpeed => _playerSpeed;
         public bool DebugGrounded { get; private set; }
         public int ActiveZoneCount => _activeZoneCount;
-        public int ActiveBoundaryCount => _activeBoundaryCount;
-        public bool IsBoundaryLayerMissing => _boundaryLayerMissing;
         #endregion
 
         #region SimulationStep
+        private bool ClaimSimulationDriver(Camera cam, float now)
+        {
+            if (cam == null) return false;
+
+            int priority = cam.cameraType != CameraType.Game ? 0 : (cam == Camera.main ? 2 : 1);
+            bool driverAlive = _driverCamera != null && now - _driverLastSeen < 0.5f;
+            if (driverAlive && _driverCamera != cam && _driverPriority >= priority) return false;
+
+            _driverCamera = cam;
+            _driverPriority = priority;
+            _driverLastSeen = now;
+            return true;
+        }
+
         private void StepSimulationState(Camera cam, float dt)
         {
             DebugDt = dt;
 
-            if (Settings.followPlayer)
-            {
-                Vector3 anchor = PlayerTransform != null ? PlayerTransform.position : cam.transform.position;
-                Vector2 targetCenter = ComputeViewportFocusedCenter(cam, anchor);
-
-                if (!_hasSimCenter)
-                {
-                    _simCenterXZ = targetCenter;
-                    _prevSimCenterXZ = targetCenter;
-                    _hasSimCenter = true;
-                }
-                else
-                {
-                    _prevSimCenterXZ = _simCenterXZ;
-                    _simCenterXZ = targetCenter;
-                }
-
-                float half = Mathf.Max(Settings.simulationAreaSize, 10f) * 0.5f;
-                _activeWorldMin = _simCenterXZ - new Vector2(half, half);
-                _activeWorldMax = _simCenterXZ + new Vector2(half, half);
-                if (!Settings.useSimulationBoundsForFog)
-                {
-                    _activeWorldMin = Settings.fogWorldMin;
-                    _activeWorldMax = Settings.fogWorldMax;
-                }
-            }
-            else
-            {
-                _activeWorldMin = Settings.fogWorldMin;
-                _activeWorldMax = Settings.fogWorldMax;
-                Vector2 center = (_activeWorldMin + _activeWorldMax) * 0.5f;
-                _prevSimCenterXZ = _hasSimCenter ? _simCenterXZ : center;
-                _simCenterXZ = center;
-                _hasSimCenter = true;
-            }
+            Vector3 anchor = PlayerTransform != null ? PlayerTransform.position : cam.transform.position;
+            Vector2 focus = ComputeViewportFocusedCenter(cam, anchor);
+            CollectZones(focus);
+            UpdateSimulationWindow(focus);
 
             Vector2 areaSize = Vector2.Max(_activeWorldMax - _activeWorldMin, new Vector2(1f, 1f));
             _simDeltaUV = new Vector2(
                 (_simCenterXZ.x - _prevSimCenterXZ.x) / areaSize.x,
                 (_simCenterXZ.y - _prevSimCenterXZ.y) / areaSize.y);
+            if (Mathf.Abs(_simDeltaUV.x) > 0.9f || Mathf.Abs(_simDeltaUV.y) > 0.9f)
+                _resetPending = true;
 
             if (cam != null)
                 GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
 
-            UpdatePlayerState(areaSize, dt, out bool grounded);
-            DebugGrounded = grounded;
-
-            UpdateColliders(cam, areaSize, grounded);
-            UpdateZones(cam, areaSize);
-            UpdateBoundaries(areaSize);
+            _jumpOriginUV -= _simDeltaUV;
+            UpdatePlayerState(areaSize, dt);
+            UpdateColliders(cam, areaSize);
 
             ApplySimulationUniforms(areaSize, dt);
-            ApplyAreaMaskUniforms(areaSize);
+            ApplyAreaMaskUniforms();
+        }
+
+        private void UpdateSimulationWindow(Vector2 focus)
+        {
+            Vector2 center;
+            if (Settings.followPlayer && Settings.useSimulationBoundsForFog)
+            {
+                float size = Mathf.Max(Settings.simulationAreaSize, 10f);
+                float half = size * 0.5f;
+                center = CoverNearestZone(focus, half);
+
+                float cell = size / Mathf.Clamp(Settings.velocityResolution, 64, 256);
+                center.x = Mathf.Round(center.x / cell) * cell;
+                center.y = Mathf.Round(center.y / cell) * cell;
+                _activeWorldMin = center - new Vector2(half, half);
+                _activeWorldMax = center + new Vector2(half, half);
+            }
+            else
+            {
+                _activeWorldMin = Settings.fogWorldMin;
+                _activeWorldMax = Settings.fogWorldMax;
+                center = (_activeWorldMin + _activeWorldMax) * 0.5f;
+            }
+
+            _prevSimCenterXZ = _hasSimCenter ? _simCenterXZ : center;
+            _simCenterXZ = center;
+            _hasSimCenter = true;
+        }
+
+        private Vector2 CoverNearestZone(Vector2 focus, float half)
+        {
+            if (_activeZoneCount == 0) return focus;
+
+            int nearest = 0;
+            for (int i = 0; i < _activeZoneCount; i++)
+            {
+                Vector4 bMin = _zoneBoundsMin[i];
+                Vector4 bMax = _zoneBoundsMax[i];
+                bool touches = bMin.x < focus.x + half && bMax.x > focus.x - half
+                    && bMin.z < focus.y + half && bMax.z > focus.y - half;
+                if (touches) return focus;
+                if (_zoneCandidates[i].distSq < _zoneCandidates[nearest].distSq) nearest = i;
+            }
+
+            Vector4 nMin = _zoneBoundsMin[nearest];
+            Vector4 nMax = _zoneBoundsMax[nearest];
+            return new Vector2(
+                CoverAxis(focus.x, nMin.x, nMax.x, half),
+                CoverAxis(focus.y, nMin.z, nMax.z, half));
+        }
+
+        private static float CoverAxis(float focus, float min, float max, float half)
+        {
+            if (max - min <= half * 2f) return (min + max) * 0.5f;
+            return Mathf.Clamp(focus, min + half, max - half);
         }
 
         private Vector2 ComputeViewportFocusedCenter(Camera cam, Vector3 anchor)
@@ -195,15 +227,15 @@ namespace FogSimulation
         {
             Vector2 range = Vector2.Max(_activeWorldMax - _activeWorldMin, new Vector2(0.001f, 0.001f));
             uv = new Vector2(
-                Mathf.Clamp01((worldPos.x - _activeWorldMin.x) / range.x),
-                Mathf.Clamp01((worldPos.z - _activeWorldMin.y) / range.y));
+                (worldPos.x - _activeWorldMin.x) / range.x,
+                (worldPos.z - _activeWorldMin.y) / range.y);
         }
         #endregion
 
         #region PlayerLogic
-        private void UpdatePlayerState(Vector2 areaSize, float dt, out bool grounded)
+        private void UpdatePlayerState(Vector2 areaSize, float dt)
         {
-            grounded = false;
+            bool grounded = false;
 
             if (PlayerTransform != null)
             {
@@ -230,7 +262,7 @@ namespace FogSimulation
 
                 float feetY = _cachedPlayerCollider != null ? _cachedPlayerCollider.bounds.min.y : current.y;
                 Vector3 rayOrigin = new Vector3(current.x, feetY + 0.35f, current.z);
-                grounded = Physics.Raycast(rayOrigin, Vector3.down, 0.55f);
+                grounded = Physics.Raycast(rayOrigin, Vector3.down, 0.55f, ~0, QueryTriggerInteraction.Ignore);
 
                 if (!grounded)
                 {
@@ -242,7 +274,7 @@ namespace FogSimulation
                         _lastAirMoveVelUV = Vector2.Lerp(_lastAirMoveVelUV, _playerVelUV, 0.5f);
                 }
 
-                float fogTop = Settings.fogFloorY + Settings.fogHeight;
+                float fogTop = _zonesMaxY;
                 WorldToFogUV(current, out Vector2 playerUV);
                 LastPlayerUV = playerUV;
 
@@ -264,7 +296,8 @@ namespace FogSimulation
 
                 _prevVertVel = vy;
                 _prevPlayerPos = current;
-                float heightFactor = grounded ? (1f - Mathf.Clamp01((feetY - fogTop) / 1.5f)) : 0f;
+                float heightTarget = grounded ? (1f - Mathf.Clamp01((feetY - fogTop) / 1.5f)) : 0f;
+                float heightFactor = Mathf.MoveTowards(_lastPlayerHeightFactor, heightTarget, dt * 8f);
                 _lastPlayerHeightFactor = heightFactor;
 
                 float radiusUV = Mathf.Clamp(Settings.playerRadiusUV, 0.005f, 0.25f);
@@ -282,7 +315,10 @@ namespace FogSimulation
                 LastPlayerUV = Vector2.one * 0.5f;
                 _playerSpeed = 0f;
                 _lastPlayerHeightFactor = 0f;
-                _material.SetVector(s_PlayerUV, new Vector2(0.5f, 0.5f));
+                _hasPrevPlayer = false;
+                _wasAirborne = false;
+                _airTime = 0f;
+                _material.SetVector(s_PlayerUV, s_NoPlayerUV);
                 _material.SetVector(s_PlayerVelUV, Vector2.zero);
                 _material.SetVector(s_JumpInertiaVel, Vector2.zero);
                 _material.SetFloat(s_PlayerSpeed, 0f);
@@ -293,7 +329,8 @@ namespace FogSimulation
 
             if (FogController.ConsumePendingSplat(out Vector3 splatWorldPos, out float collisionStrength))
             {
-                if (_wasAirborne || collisionStrength > 0.6f)
+                bool waveJustStarted = _jumpWaveProgress < 0.35f;
+                if (!waveJustStarted && (_wasAirborne || collisionStrength > 0.6f))
                 {
                     _landingImpulse = Mathf.Max(_landingImpulse, collisionStrength);
                     _jumpWaveProgress = 0.0f;
@@ -311,6 +348,8 @@ namespace FogSimulation
                 _landingImpulse = 0f;
             }
 
+            DebugGrounded = grounded;
+
             float shockMeters = 1.5f * Mathf.Clamp(Settings.jumpImpactStrength, 0.4f, 3.0f);
             float shockMaxUV = Mathf.Clamp(shockMeters / areaSize.x, 0.02f, 0.35f);
 
@@ -322,27 +361,19 @@ namespace FogSimulation
         #endregion
 
         #region ColliderCulling
-        private void UpdateColliders(Camera cam, Vector2 areaSize, bool grounded)
+        private void UpdateColliders(Camera cam, Vector2 areaSize)
         {
             _obstacleCandidates.Clear();
             _splatCandidates.Clear();
-            float fogTopY = Settings.fogFloorY + Settings.fogHeight;
 
             for (int i = 0; i < FogCollider.Active.Count; i++)
             {
                 FogCollider col = FogCollider.Active[i];
                 if (col == null || !col.isActiveAndEnabled) continue;
-                if (!col.OverlapsFogHeight(Settings.fogFloorY, fogTopY)) continue;
+                if (!col.OverlapsFogHeight(_zonesMinY, _zonesMaxY)) continue;
 
                 Vector3 cPos = col.WorldPos;
                 float rMeters = col.GetRadiusMeters();
-
-                if (cam != null)
-                {
-                    Bounds testBounds = new Bounds(cPos, new Vector3(rMeters * 3f, Settings.fogHeight * 2f, rMeters * 3f));
-                    if (!GeometryUtility.TestPlanesAABB(_frustumPlanes, testBounds))
-                        continue;
-                }
 
                 float u = (cPos.x - _activeWorldMin.x) / areaSize.x;
                 float v = (cPos.z - _activeWorldMin.y) / areaSize.y;
@@ -351,10 +382,15 @@ namespace FogSimulation
 
                 float dx = cPos.x - _simCenterXZ.x;
                 float dz = cPos.z - _simCenterXZ.y;
-                var cand = new ColliderCandidate { distSq = dx * dx + dz * dz, col = col, u = u, v = v, rUV = rUV };
+                float priority = dx * dx + dz * dz;
+                Bounds testBounds = new Bounds(cPos, new Vector3(rMeters * 3f, Settings.fogHeight * 2f, rMeters * 3f));
+                if (cam != null && !GeometryUtility.TestPlanesAABB(_frustumPlanes, testBounds))
+                    priority += 1e6f;
+                var cand = new ColliderCandidate { distSq = priority, col = col, u = u, v = v, rUV = rUV };
 
                 if (col.solidObstacle) _obstacleCandidates.Add(cand);
-                else _splatCandidates.Add(cand);
+                bool pushes = col.gateByMotion ? HorizontalSpeed(col.WorldVel) > 0.5f : !col.solidObstacle;
+                if (pushes) _splatCandidates.Add(cand);
             }
 
             if (_obstacleCandidates.Count > MAX_OBSTACLES) _obstacleCandidates.Sort(s_CompareByDist);
@@ -363,10 +399,9 @@ namespace FogSimulation
             int splatCount = 0;
             if (PlayerTransform != null && splatCount < MAX_SPLATS)
             {
-                float playerGrounded = grounded ? 1f : 0f;
                 float radiusUV = Mathf.Clamp(Settings.playerRadiusUV, 0.005f, 0.25f);
                 _splatPos[splatCount] = new Vector4(LastPlayerUV.x, LastPlayerUV.y, radiusUV, Settings.playerDisplacementStrength);
-                _splatVel[splatCount] = new Vector4(_playerVelUV.x, _playerVelUV.y, _playerSpeed, playerGrounded);
+                _splatVel[splatCount] = new Vector4(_playerVelUV.x, _playerVelUV.y, _playerSpeed, _lastPlayerHeightFactor);
                 splatCount++;
             }
 
@@ -374,8 +409,7 @@ namespace FogSimulation
             {
                 var c = _splatCandidates[i];
                 Vector3 wVel = c.col.WorldVel;
-                float speedXZ = new Vector2(wVel.x, wVel.z).magnitude;
-                float effectiveSpeed = c.col.gateByMotion ? (speedXZ > 0.5f ? speedXZ : 0f) : 0f;
+                float effectiveSpeed = c.col.gateByMotion ? HorizontalSpeed(wVel) : 0f;
                 Vector2 velUV = new Vector2(wVel.x / areaSize.x, wVel.z / areaSize.y);
 
                 _splatPos[splatCount] = new Vector4(c.u, c.v, c.rUV, c.col.strength);
@@ -387,7 +421,7 @@ namespace FogSimulation
             for (int i = 0; i < obstacleCount; i++)
             {
                 var c = _obstacleCandidates[i];
-                _obstaclePos[i] = new Vector4(c.u, c.v, c.rUV, c.col.strength);
+                _obstaclePos[i] = new Vector4(c.u, c.v, c.rUV, 1f - Mathf.Clamp01(HorizontalSpeed(c.col.WorldVel) * 2f));
             }
 
             _material.SetInt(s_SplatCount, splatCount);
@@ -396,14 +430,20 @@ namespace FogSimulation
             _material.SetInt(s_ObstacleCount, obstacleCount);
             _material.SetVectorArray(s_ObstaclePos, _obstaclePos);
         }
+
+        private static float HorizontalSpeed(Vector3 velocity)
+        {
+            return Mathf.Sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
+        }
         #endregion
 
-        #region ZonesAndBoundaries
-        private void UpdateZones(Camera cam, Vector2 areaSize)
+        #region Zones
+        private void CollectZones(Vector2 focus)
         {
             _zoneCandidates.Clear();
             _activeZoneCount = 0;
-
+            _zonesMinY = Settings.fogFloorY;
+            _zonesMaxY = Settings.fogFloorY + Mathf.Max(Settings.fogHeight, 0.05f);
             if (!Settings.useZones) return;
 
             for (int i = 0; i < FogZone.Active.Count; i++)
@@ -411,169 +451,125 @@ namespace FogSimulation
                 FogZone zone = FogZone.Active[i];
                 if (zone == null || !zone.isActiveAndEnabled) continue;
 
-                Vector3 pos = zone.transform.position;
-                float r = Mathf.Max(zone.radius, 0.5f);
-
-                if (cam != null)
-                {
-                    Bounds b = new Bounds(
-                        new Vector3(pos.x, (zone.WorldMinY + zone.WorldMaxY) * 0.5f, pos.z),
-                        new Vector3(r * 2f, Mathf.Max(zone.Height, 0.5f), r * 2f));
-                    if (!GeometryUtility.TestPlanesAABB(_frustumPlanes, b))
-                        continue;
-                }
-
-                float u = (pos.x - _activeWorldMin.x) / areaSize.x;
-                float v = (pos.z - _activeWorldMin.y) / areaSize.y;
-                float rUV = r / areaSize.x;
-                if (u < -rUV || u > 1f + rUV || v < -rUV || v > 1f + rUV) continue;
-
-                float dx = pos.x - _simCenterXZ.x;
-                float dz = pos.z - _simCenterXZ.y;
-                _zoneCandidates.Add(new ZoneCandidate { distSq = dx * dx + dz * dz, zone = zone, u = u, v = v, rUV = rUV });
+                Bounds bounds = zone.GetWorldBounds();
+                float distSq = bounds.SqrDistance(new Vector3(focus.x, bounds.center.y, focus.y));
+                _zoneCandidates.Add(new ZoneCandidate { distSq = distSq, zone = zone, bounds = bounds });
             }
 
             if (_zoneCandidates.Count > MAX_ZONES)
                 _zoneCandidates.Sort(s_CompareZonesByDist);
 
             _activeZoneCount = Mathf.Min(_zoneCandidates.Count, MAX_ZONES);
-            _zonesMaxY = Settings.fogFloorY + Mathf.Max(Settings.fogHeight, 0.05f);
-            for (int i = 0; i < _activeZoneCount; i++)
-            {
-                var c = _zoneCandidates[i];
-                float softUV = c.rUV * Mathf.Clamp01(c.zone.edgeSoftness);
-                float idNorm = (i + 1f) / MAX_ZONES;
+            if (_activeZoneCount == 0) return;
 
-                _zonePosRad[i] = new Vector4(c.u, c.v, c.rUV, c.zone.baseDensity);
-                _zoneHeights[i] = new Vector4(c.zone.WorldMinY, c.zone.WorldMaxY, idNorm, softUV);
-                if (c.zone.WorldMaxY > _zonesMaxY)
-                    _zonesMaxY = c.zone.WorldMaxY;
-            }
+            _zonesMinY = float.MaxValue;
+            _zonesMaxY = float.MinValue;
+            int segmentCount = 0;
+            Vector2 globalDir = ResolveGlobalWind(out float globalSpeed);
+            for (int i = 0; i < _activeZoneCount; i++)
+                WriteZone(i, globalDir, globalSpeed, ref segmentCount);
         }
 
-        private void UpdateBoundaries(Vector2 areaSize)
+        private void WriteZone(int index, Vector2 globalDir, float globalSpeed, ref int segmentCount)
         {
-            _boundaryCandidates.Clear();
-            _activeBoundaryCount = 0;
-            _boundaryLayerMissing = false;
+            FogZone zone = _zoneCandidates[index].zone;
+            Bounds bounds = _zoneCandidates[index].bounds;
 
-            if (!Settings.useColliderBounds) return;
+            zone.GetYawCosSin(out float cos, out float sin);
+            Vector2 center = zone.CenterXZ;
+            float softness = zone.Inradius * Mathf.Clamp(zone.edgeSoftness, 0.04f, 1f);
 
-            string layerName = string.IsNullOrWhiteSpace(Settings.boundaryLayerName) ? "FogBoundary" : Settings.boundaryLayerName;
-            int layerIdx = LayerMask.NameToLayer(layerName);
-            _lastBoundaryLayerIndex = layerIdx;
-
-            if (layerIdx < 0)
+            Vector4 extent;
+            if (zone.shape == FogZoneShape.Cylinder)
             {
-                _boundaryLayerMissing = true;
-                return;
+                extent = new Vector4(Mathf.Max(zone.radius, 0.5f), 0f, 0f, softness);
+            }
+            else if (zone.shape == FogZoneShape.Polygon && segmentCount + zone.polygonPoints.Count <= MAX_ZONE_SEGMENTS)
+            {
+                int count = zone.polygonPoints.Count;
+                extent = new Vector4(segmentCount, count, 3f, softness);
+                for (int i = 0; i < count; i++)
+                {
+                    Vector2 a = zone.polygonPoints[i];
+                    Vector2 b = zone.polygonPoints[(i + 1) % count];
+                    _zoneSegments[segmentCount++] = new Vector4(a.x, a.y, b.x, b.y);
+                }
+            }
+            else if (zone.shape == FogZoneShape.Polygon)
+            {
+                extent = new Vector4(bounds.extents.x, bounds.extents.z, 1f, softness);
+                center = new Vector2(bounds.center.x, bounds.center.z);
+                cos = 1f;
+                sin = 0f;
+            }
+            else
+            {
+                extent = new Vector4(Mathf.Max(zone.width, 0.5f) * 0.5f, Mathf.Max(zone.depth, 0.5f) * 0.5f, 1f, softness);
             }
 
-            int mask = 1 << layerIdx;
-            float fogMidY = Settings.fogFloorY + Settings.fogHeight * 0.5f;
-            Vector3 center = new Vector3(_simCenterXZ.x, fogMidY, _simCenterXZ.y);
-            Vector3 halfExt = new Vector3(areaSize.x * 0.55f, Mathf.Max(Settings.fogHeight, 2f) * 1.5f, areaSize.y * 0.55f);
+            float wall = zone.useBoundsAsCollider ? Mathf.Max(zone.boundaryFalloffMeters, 0.1f) : 0f;
+            Vector2 wind = zone.GetResolvedWind(globalDir, globalSpeed);
+            float windSpeed = wind.magnitude;
+            Vector2 windDir = windSpeed > 1e-4f ? wind / windSpeed : globalDir;
 
-            int hitCount = Physics.OverlapBoxNonAlloc(center, halfExt, _boundaryOverlapBuffer, Quaternion.identity, mask, QueryTriggerInteraction.Collide);
-            float falloffUV = Mathf.Clamp(Settings.boundaryFalloffMeters / areaSize.x, 0.002f, 0.5f);
+            _zoneShape[index] = new Vector4(center.x, center.y, cos, sin);
+            _zoneExtent[index] = extent;
+            _zoneHeights[index] = new Vector4(zone.WorldMinY, zone.WorldMaxY, zone.baseDensity, wall);
+            _zoneWind[index] = new Vector4(windDir.x, windDir.y, windSpeed, 0f);
+            _zoneBoundsMin[index] = bounds.min;
+            _zoneBoundsMax[index] = bounds.max;
 
-            for (int i = 0; i < hitCount; i++)
+            if (zone.WorldMinY < _zonesMinY) _zonesMinY = zone.WorldMinY;
+            if (zone.WorldMaxY > _zonesMaxY) _zonesMaxY = zone.WorldMaxY;
+        }
+
+        private void UpdateZoneFarWindow(Camera cam)
+        {
+            const float snap = 8f;
+            float view = Mathf.Max(Settings.zoneViewDistance, 20f) + snap;
+            Vector3 camPos = cam.transform.position;
+            float camX = Mathf.Round(camPos.x / snap) * snap;
+            float camZ = Mathf.Round(camPos.z / snap) * snap;
+
+            Vector2 min = new Vector2(float.MaxValue, float.MaxValue);
+            Vector2 max = new Vector2(float.MinValue, float.MinValue);
+            for (int i = 0; i < _activeZoneCount; i++)
             {
-                Collider col = _boundaryOverlapBuffer[i];
-                if (col == null || !col.enabled) continue;
-
-                Vector3 cPos;
-                float halfU, halfV, cosY, sinY, isCircle;
-
-                if (col is BoxCollider box)
-                {
-                    Transform t = box.transform;
-                    cPos = t.TransformPoint(box.center);
-                    Vector3 lossy = t.lossyScale;
-                    halfU = Mathf.Abs(box.size.x * lossy.x) * 0.5f / areaSize.x;
-                    halfV = Mathf.Abs(box.size.z * lossy.z) * 0.5f / areaSize.y;
-                    Vector3 fwd = t.forward;
-                    Vector2 fwdXZ = new Vector2(fwd.x, fwd.z);
-                    if (fwdXZ.sqrMagnitude > 1e-5f)
-                    {
-                        fwdXZ.Normalize();
-                        cosY = fwdXZ.y;
-                        sinY = fwdXZ.x;
-                    }
-                    else
-                    {
-                        cosY = 1f;
-                        sinY = 0f;
-                    }
-                    isCircle = 0f;
-                }
-                else if (col is SphereCollider sphere)
-                {
-                    Transform t = sphere.transform;
-                    cPos = t.TransformPoint(sphere.center);
-                    float maxScale = Mathf.Max(Mathf.Abs(t.lossyScale.x), Mathf.Abs(t.lossyScale.z));
-                    float rad = sphere.radius * maxScale;
-                    halfU = rad / areaSize.x;
-                    halfV = rad / areaSize.y;
-                    cosY = 1f;
-                    sinY = 0f;
-                    isCircle = 1f;
-                }
-                else if (col is CapsuleCollider capsule)
-                {
-                    Transform t = capsule.transform;
-                    cPos = t.TransformPoint(capsule.center);
-                    float maxScale = Mathf.Max(Mathf.Abs(t.lossyScale.x), Mathf.Abs(t.lossyScale.z));
-                    float rad = capsule.radius * maxScale;
-                    halfU = rad / areaSize.x;
-                    halfV = rad / areaSize.y;
-                    cosY = 1f;
-                    sinY = 0f;
-                    isCircle = 1f;
-                }
-                else
-                {
-                    Bounds b = col.bounds;
-                    cPos = b.center;
-                    halfU = b.extents.x / areaSize.x;
-                    halfV = b.extents.z / areaSize.y;
-                    cosY = 1f;
-                    sinY = 0f;
-                    isCircle = 0f;
-                }
-
-                float u = (cPos.x - _activeWorldMin.x) / areaSize.x;
-                float v = (cPos.z - _activeWorldMin.y) / areaSize.y;
-                float dx = cPos.x - _simCenterXZ.x;
-                float dz = cPos.z - _simCenterXZ.y;
-
-                _boundaryCandidates.Add(new BoundaryCandidate
-                {
-                    distSq = dx * dx + dz * dz,
-                    data = new Vector4(u, v, Mathf.Max(halfU, 0.002f), Mathf.Max(halfV, 0.002f)),
-                    rot = new Vector4(cosY, sinY, isCircle, falloffUV)
-                });
+                Vector4 bMin = _zoneBoundsMin[i];
+                Vector4 bMax = _zoneBoundsMax[i];
+                if (bMax.x < camX - view || bMin.x > camX + view || bMax.z < camZ - view || bMin.z > camZ + view) continue;
+                min = Vector2.Min(min, new Vector2(bMin.x, bMin.z));
+                max = Vector2.Max(max, new Vector2(bMax.x, bMax.z));
             }
 
-            if (_boundaryCandidates.Count > MAX_BOUNDARIES)
-                _boundaryCandidates.Sort(s_CompareBoundariesByDist);
-
-            _activeBoundaryCount = Mathf.Min(_boundaryCandidates.Count, MAX_BOUNDARIES);
-            for (int i = 0; i < _activeBoundaryCount; i++)
+            if (min.x > max.x)
             {
-                _boundaryData[i] = _boundaryCandidates[i].data;
-                _boundaryRot[i] = _boundaryCandidates[i].rot;
+                min = new Vector2(camX, camZ);
+                max = min;
             }
+
+            min = Vector2.Max(min, new Vector2(camX - view, camZ - view)) - Vector2.one * 2f;
+            max = Vector2.Min(max, new Vector2(camX + view, camZ + view)) + Vector2.one * 2f;
+            _zoneFarMin = new Vector4(min.x, min.y, 0f, 0f);
+            _zoneFarMax = new Vector4(max.x, max.y, 0f, 0f);
+            _material.SetVector(s_ZoneFarMin, _zoneFarMin);
+            _material.SetVector(s_ZoneFarMax, _zoneFarMax);
+        }
+
+        private Vector2 ResolveGlobalWind(out float speed)
+        {
+            speed = Settings.windSpeed * WindSpeedMultiplier;
+            return WindOverride.sqrMagnitude > 0.001f ? WindOverride.normalized : Settings.windDirection.normalized;
         }
         #endregion
 
         #region UniformBinding
         private void ApplySimulationUniforms(Vector2 areaSize, float dt)
         {
-            Vector2 windDir = WindOverride.sqrMagnitude > 0.001f ? WindOverride.normalized : Settings.windDirection.normalized;
+            Vector2 windDir = ResolveGlobalWind(out float windSpeed);
             _material.SetFloat(s_TimeFog, Time.time);
             _material.SetVector(s_WindDir, windDir);
-            _material.SetFloat(s_WindSpeed, Settings.windSpeed * WindSpeedMultiplier);
+            _material.SetFloat(s_WindSpeed, windSpeed);
             _material.SetFloat(s_RecoveryRate, Settings.trailRecoveryRate);
             _material.SetFloat(s_NoiseScale, Settings.noiseScale);
             _material.SetFloat(s_NoiseScale2, Settings.noiseScale * 2.3f);
@@ -598,18 +594,20 @@ namespace FogSimulation
             _material.SetFloat(s_FogThreshold, Settings.fogThreshold);
         }
 
-        private void ApplyAreaMaskUniforms(Vector2 areaSize)
+        private void ApplyAreaMaskUniforms()
         {
             _material.SetFloat(s_UseZones, Settings.useZones ? 1f : 0f);
             _material.SetInt(s_ZoneCount, _activeZoneCount);
+            _material.SetFloat(s_ZonesMinY, _zonesMinY);
             _material.SetFloat(s_ZonesMaxY, _zonesMaxY);
-            _material.SetVectorArray(s_ZonePosRad, _zonePosRad);
+            _material.SetFloat(s_ZoneViewDistance, Mathf.Max(Settings.zoneViewDistance, 20f));
+            _material.SetVectorArray(s_ZoneShape, _zoneShape);
+            _material.SetVectorArray(s_ZoneExtent, _zoneExtent);
             _material.SetVectorArray(s_ZoneHeights, _zoneHeights);
-
-            _material.SetFloat(s_UseBoundaryMask, Settings.useColliderBounds ? 1f : 0f);
-            _material.SetInt(s_BoundaryCount, _activeBoundaryCount);
-            _material.SetVectorArray(s_BoundaryData, _boundaryData);
-            _material.SetVectorArray(s_BoundaryRot, _boundaryRot);
+            _material.SetVectorArray(s_ZoneWind, _zoneWind);
+            _material.SetVectorArray(s_ZoneSegments, _zoneSegments);
+            _material.SetVectorArray(s_ZoneBoundsMin, _zoneBoundsMin);
+            _material.SetVectorArray(s_ZoneBoundsMax, _zoneBoundsMax);
 
             bool paintActive = Settings.enablePaintMask && Settings.paintMaskAsset != null;
             _material.SetFloat(s_UsePaintMask, paintActive ? 1f : 0f);

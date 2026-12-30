@@ -13,7 +13,23 @@ namespace FogSimulation
         public void ApplyTo(FogSimulationSettings target)
         {
             if (target == null || settings == null) return;
+            bool useZones = target.useZones;
+            bool enablePaintMask = target.enablePaintMask;
+            Texture2D paintMask = target.paintMaskAsset;
+            string paintTag = target.paintTargetTag;
+            int paintResolution = target.paintResolution;
+            Vector2 paintMin = target.paintWorldMin;
+            Vector2 paintMax = target.paintWorldMax;
+
             CopySettings(settings, target);
+
+            target.useZones = useZones;
+            target.enablePaintMask = enablePaintMask;
+            target.paintMaskAsset = paintMask;
+            target.paintTargetTag = paintTag;
+            target.paintResolution = paintResolution;
+            target.paintWorldMin = paintMin;
+            target.paintWorldMax = paintMax;
         }
 
         public void CaptureFrom(FogSimulationSettings source)

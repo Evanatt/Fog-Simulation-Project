@@ -16,38 +16,52 @@ namespace FogSimulation.Editor
         public static float BrushSizeMeters = 6.0f;
         public static float BrushOpacity = 0.7f;
         public static float BrushHardness = 0.35f;
+        public static bool ShowMaskOverlay = true;
         public static FogSimulationFeature TargetFeature;
 
         private static bool _isPainting;
         private static bool _hooked;
+        private static bool _hasSurface;
+        private static bool _surfaceMatchesTag;
+        private static Vector3 _surfacePoint;
+        private static Vector3 _surfaceNormal = Vector3.up;
+        private static GameObject _surfaceObject;
+        private static FogPaintMode _strokeMode;
+        private static bool _toolsWereHidden;
         private static Vector2 _lastPaintUV;
         private static bool _hasLastPaintUV;
         private static Color32[] _pixelCache;
         private static Texture2D _cachedTex;
         private static float[] _smoothBuffer;
-        private static readonly RaycastHit[] s_HitBuffer = new RaycastHit[32];
+        private static readonly RaycastHit[] s_HitBuffer = new RaycastHit[64];
+        private static readonly int s_BrushControlHint = "FogPaintBrush".GetHashCode();
         #endregion
 
         #region Lifecycle
         public static void SetEnabled(bool enabled, FogSimulationFeature feature)
         {
             TargetFeature = feature;
-            Enabled = enabled;
-
-            if (enabled && !_hooked)
-            {
-                SceneView.duringSceneGui += OnSceneGUI;
-                _hooked = true;
-            }
-            else if (!enabled && _hooked)
-            {
-                SceneView.duringSceneGui -= OnSceneGUI;
-                _hooked = false;
-                _isPainting = false;
-                _hasLastPaintUV = false;
-            }
-
+            if (enabled) Hook();
+            else EnsureUnhooked();
             SceneView.RepaintAll();
+        }
+
+        private static void Hook()
+        {
+            Enabled = true;
+            if (_hooked) return;
+
+            _hooked = true;
+            _toolsWereHidden = Tools.hidden;
+            Tools.current = Tool.Move;
+            Tools.hidden = true;
+            SceneView.duringSceneGui += OnSceneGUI;
+            Undo.undoRedoPerformed += OnUndoRedo;
+
+            FogSimulationSettings s = TargetFeature != null ? TargetFeature.settings : null;
+            if (s == null) return;
+            s.enablePaintMask = true;
+            if (s.paintMaskAsset != null) EnsurePixelCache(s.paintMaskAsset);
         }
 
         public static void EnsureUnhooked()
@@ -55,11 +69,25 @@ namespace FogSimulation.Editor
             if (_hooked)
             {
                 SceneView.duringSceneGui -= OnSceneGUI;
+                Undo.undoRedoPerformed -= OnUndoRedo;
+                Tools.hidden = _toolsWereHidden;
                 _hooked = false;
             }
+            if (_isPainting) EndStroke();
             Enabled = false;
-            _isPainting = false;
-            _hasLastPaintUV = false;
+            _hasSurface = false;
+            FogPaintOverlay.Release();
+        }
+
+        private static void OnUndoRedo()
+        {
+            if (TargetFeature == null || TargetFeature.settings.paintMaskAsset == null) return;
+            _cachedTex = null;
+            TargetFeature.settings.paintMaskAsset.Apply(false, false);
+            EnsurePixelCache(TargetFeature.settings.paintMaskAsset);
+            FogSimulationPass.MarkPaintMaskDirty();
+            FogPaintOverlay.Invalidate();
+            SceneView.RepaintAll();
         }
         #endregion
 
@@ -69,115 +97,149 @@ namespace FogSimulation.Editor
             if (!Enabled || TargetFeature == null || TargetFeature.settings == null)
                 return;
 
-            var s = TargetFeature.settings;
+            FogSimulationSettings s = TargetFeature.settings;
             Event e = Event.current;
-            int controlId = GUIUtility.GetControlID(FocusType.Passive);
+            int controlId = GUIUtility.GetControlID(s_BrushControlHint, FocusType.Passive);
+            EventType type = e.GetTypeForControl(controlId);
 
-            if (e.type == EventType.Layout && !e.alt)
+            Rect panel = new Rect(52f, 12f, 250f, 176f);
+            bool overPanel = panel.Contains(e.mousePosition);
+
+            if (type == EventType.Layout)
                 HandleUtility.AddDefaultControl(controlId);
 
-            bool hasHit = TryPickSurface(e.mousePosition, s.paintTargetTag, out RaycastHit hit);
+            if (type == EventType.MouseMove || type == EventType.MouseDown || type == EventType.MouseDrag)
+                UpdateSurface(HandleUtility.GUIPointToWorldRay(e.mousePosition), e.mousePosition, s.paintTargetTag);
 
-            if (hasHit)
+            HandleShortcuts(e, type);
+
+            switch (type)
             {
-                DrawBrushGizmo(hit.point, hit.normal);
+                case EventType.MouseDown:
+                    if (overPanel || e.alt || e.button != 0) break;
+                    GUIUtility.hotControl = controlId;
+                    if (_hasSurface && _surfaceMatchesTag) BeginStroke(s, e);
+                    e.Use();
+                    break;
 
-                if (!e.alt && e.button == 0)
-                {
-                    if (e.type == EventType.MouseDown)
+                case EventType.MouseDrag:
+                    if (GUIUtility.hotControl != controlId) break;
+                    if (_isPainting && _hasSurface && _surfaceMatchesTag) ApplyStrokeAt(s, _surfacePoint);
+                    else _hasLastPaintUV = false;
+                    e.Use();
+                    break;
+
+                case EventType.MouseUp:
+                    if (GUIUtility.hotControl != controlId) break;
+                    GUIUtility.hotControl = 0;
+                    if (_isPainting) EndStroke();
+                    e.Use();
+                    break;
+
+                case EventType.Repaint:
+                    if (ShowMaskOverlay && _hasSurface && s.paintMaskAsset != null)
                     {
-                        if (s.paintMaskAsset == null)
-                        {
-                            s.paintMaskAsset = CreatePaintMaskAsset(s, Mathf.Clamp(s.paintResolution, 128, 1024), "FogPaintMask");
-                            EditorUtility.SetDirty(TargetFeature);
-                        }
-
-                        if (s.paintMaskAsset != null)
-                        {
-                            _isPainting = true;
-                            _hasLastPaintUV = false;
-                            EnsurePixelCache(s.paintMaskAsset);
-                            Undo.RegisterCompleteObjectUndo(s.paintMaskAsset, "Paint Fog Density");
-                            ApplyStrokeAt(s, hit.point);
-                            e.Use();
-                        }
+                        EnsurePixelCache(s.paintMaskAsset);
+                        FogPaintOverlay.Draw(_surfacePoint, BrushSizeMeters, s, _pixelCache, s.paintMaskAsset.width);
                     }
-                    else if (e.type == EventType.MouseDrag && _isPainting)
-                    {
-                        ApplyStrokeAt(s, hit.point);
-                        e.Use();
-                    }
-                }
-
-                if (e.type == EventType.MouseMove || e.type == EventType.MouseDrag)
-                    sceneView.Repaint();
+                    if (_hasSurface && !overPanel) DrawBrushGizmo(ResolveMode(e));
+                    break;
             }
 
-            if ((e.type == EventType.MouseUp || e.type == EventType.Ignore) && _isPainting)
-            {
-                _isPainting = false;
-                _hasLastPaintUV = false;
-                if (s.paintMaskAsset != null)
-                {
-                    EditorUtility.SetDirty(s.paintMaskAsset);
-                    AssetDatabase.SaveAssets();
-                }
-                e.Use();
-            }
+            DrawPanel(panel, s, ResolveMode(e));
+
+            if (type == EventType.MouseMove || type == EventType.MouseDrag || type == EventType.MouseLeaveWindow)
+                sceneView.Repaint();
         }
 
-        private static bool TryPickSurface(Vector2 mousePos, string targetTag, out RaycastHit bestHit)
+        private static FogPaintMode ResolveMode(Event e)
         {
-            bestHit = default;
-            bool filterByTag = !string.IsNullOrWhiteSpace(targetTag);
-            bool tagValid = !filterByTag || TagExists(targetTag);
-            if (filterByTag && !tagValid)
-                return false;
+            if (_isPainting) return _strokeMode;
+            if (e.shift) return FogPaintMode.Erase;
+            if (e.control) return FogPaintMode.Smooth;
+            return Mode;
+        }
 
-            GameObject picked = HandleUtility.PickGameObject(mousePos, false);
-            Ray ray = HandleUtility.GUIPointToWorldRay(mousePos);
+        private static void HandleShortcuts(Event e, EventType type)
+        {
+            if (type != EventType.KeyDown) return;
 
-            int hitCount = Physics.RaycastNonAlloc(ray, s_HitBuffer, 2000f, ~0, QueryTriggerInteraction.Ignore);
-            float bestDist = float.MaxValue;
-            bool found = false;
+            if (e.keyCode == KeyCode.LeftBracket) BrushSizeMeters = Mathf.Max(BrushSizeMeters / 1.15f, 0.5f);
+            else if (e.keyCode == KeyCode.RightBracket) BrushSizeMeters = Mathf.Min(BrushSizeMeters * 1.15f, 40f);
+            else if (e.keyCode == KeyCode.Escape) EditorApplication.delayCall += () => SetEnabled(false, TargetFeature);
+            else return;
 
-            if (picked != null && (!filterByTag || MatchesTagInHierarchy(picked, targetTag)))
+            e.Use();
+        }
+
+        private static void BeginStroke(FogSimulationSettings s, Event e)
+        {
+            FogPaintMode mode = ResolveMode(e);
+            if (s.paintMaskAsset == null)
             {
-                for (int i = 0; i < hitCount; i++)
-                {
-                    RaycastHit h = s_HitBuffer[i];
-                    if (h.collider == null) continue;
-                    GameObject hitGo = h.collider.gameObject;
-                    if (hitGo == picked || hitGo.transform.IsChildOf(picked.transform) || picked.transform.IsChildOf(hitGo.transform))
-                    {
-                        if (h.distance < bestDist)
-                        {
-                            bestDist = h.distance;
-                            bestHit = h;
-                            found = true;
-                        }
-                    }
-                }
-                if (found) return true;
+                float fill = mode == FogPaintMode.Add ? 0f : 1f;
+                s.paintMaskAsset = CreatePaintMaskAsset(s, Mathf.Clamp(s.paintResolution, 128, 1024), "FogPaintMask", fill);
+                EditorUtility.SetDirty(TargetFeature);
             }
+
+            EnsurePixelCache(s.paintMaskAsset);
+            Undo.RegisterCompleteObjectUndo(s.paintMaskAsset, "Paint Fog Density");
+            _strokeMode = mode;
+            _isPainting = true;
+            _hasLastPaintUV = false;
+            ApplyStrokeAt(s, _surfacePoint);
+        }
+
+        private static void EndStroke()
+        {
+            _isPainting = false;
+            _hasLastPaintUV = false;
+            Texture2D tex = TargetFeature != null ? TargetFeature.settings.paintMaskAsset : null;
+            if (tex == null) return;
+            EditorUtility.SetDirty(tex);
+            AssetDatabase.SaveAssetIfDirty(tex);
+        }
+
+        private static void UpdateSurface(Ray ray, Vector2 mousePos, string targetTag)
+        {
+            bool filterByTag = !string.IsNullOrWhiteSpace(targetTag);
+            int hitCount = Physics.RaycastNonAlloc(ray, s_HitBuffer, 10000f, ~0, QueryTriggerInteraction.Ignore);
+            float bestDist = float.MaxValue;
+            bool bestMatches = false;
+            _hasSurface = false;
 
             for (int i = 0; i < hitCount; i++)
             {
                 RaycastHit h = s_HitBuffer[i];
-                if (h.collider == null) continue;
-                if (filterByTag && !MatchesTagInHierarchy(h.collider.gameObject, targetTag)) continue;
-                if (h.distance < bestDist)
-                {
-                    bestDist = h.distance;
-                    bestHit = h;
-                    found = true;
-                }
+                bool matches = !filterByTag || MatchesTagInHierarchy(h.collider.gameObject, targetTag);
+                if (bestMatches && !matches) continue;
+                if (matches == bestMatches && h.distance >= bestDist) continue;
+
+                bestDist = h.distance;
+                bestMatches = matches;
+                SetSurface(h.point, h.normal, h.collider.gameObject, matches);
             }
 
-            return found;
+            if (_hasSurface && _surfaceMatchesTag) return;
+
+            GameObject picked = HandleUtility.PickGameObject(mousePos, false);
+            if (picked == null) return;
+            bool pickedMatches = !filterByTag || MatchesTagInHierarchy(picked, targetTag);
+            if (_hasSurface && !pickedMatches) return;
+            if (HandleUtility.PlaceObject(mousePos, out Vector3 point, out Vector3 normal))
+                SetSurface(point, normal, picked, pickedMatches);
         }
 
-        private static bool MatchesTagInHierarchy(GameObject go, string targetTag)
+        private static void SetSurface(Vector3 point, Vector3 normal, GameObject go, bool matches)
+        {
+            _hasSurface = true;
+            _surfacePoint = point;
+            _surfaceNormal = normal.sqrMagnitude > 1e-4f ? normal : Vector3.up;
+            _surfaceObject = go;
+            _surfaceMatchesTag = matches;
+        }
+
+        public static bool MatchesTagInHierarchy(GameObject go, string targetTag)
         {
             Transform t = go.transform;
             while (t != null)
@@ -189,22 +251,77 @@ namespace FogSimulation.Editor
             return false;
         }
 
-        private static void DrawBrushGizmo(Vector3 point, Vector3 normal)
+        private static void DrawBrushGizmo(FogPaintMode mode)
         {
-            Color col = Mode == FogPaintMode.Add
-                ? new Color(0.2f, 0.85f, 1f, 0.9f)
-                : Mode == FogPaintMode.Erase
-                    ? new Color(1f, 0.35f, 0.25f, 0.9f)
-                    : new Color(1f, 0.85f, 0.2f, 0.9f);
+            Color col = !_surfaceMatchesTag ? new Color(0.6f, 0.6f, 0.6f, 0.9f)
+                : mode == FogPaintMode.Add ? new Color(0.2f, 0.85f, 1f, 0.9f)
+                : mode == FogPaintMode.Erase ? new Color(1f, 0.35f, 0.25f, 0.9f)
+                : new Color(1f, 0.85f, 0.2f, 0.9f);
 
+            Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
             Handles.color = col;
-            Handles.DrawWireDisc(point, normal, BrushSizeMeters);
+            Handles.DrawWireDisc(_surfacePoint, _surfaceNormal, BrushSizeMeters, 2f);
 
-            Color innerCol = col;
-            innerCol.a = 0.45f;
-            Handles.color = innerCol;
-            Handles.DrawWireDisc(point, normal, BrushSizeMeters * Mathf.Clamp01(BrushHardness));
-            Handles.DrawSolidDisc(point, normal, Mathf.Max(BrushSizeMeters * 0.04f, 0.05f));
+            Color inner = col;
+            inner.a = 0.45f;
+            Handles.color = inner;
+            Handles.DrawWireDisc(_surfacePoint, _surfaceNormal, BrushSizeMeters * Mathf.Clamp01(BrushHardness));
+            Handles.DrawLine(_surfacePoint, _surfacePoint + _surfaceNormal * Mathf.Max(BrushSizeMeters * 0.25f, 0.5f));
+
+            if (!_surfaceMatchesTag && _surfaceObject != null)
+                Handles.Label(_surfacePoint, $"  \"{_surfaceObject.name}\" is not tagged");
+        }
+
+        private static void DrawPanel(Rect rect, FogSimulationSettings s, FogPaintMode activeMode)
+        {
+            Handles.BeginGUI();
+            GUILayout.BeginArea(rect, EditorStyles.helpBox);
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label("Fog Paint", EditorStyles.boldLabel);
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Done", EditorStyles.miniButton, GUILayout.Width(48f)))
+                    EditorApplication.delayCall += () => SetEnabled(false, TargetFeature);
+            }
+
+            EditorGUI.BeginChangeCheck();
+            int mode = GUILayout.Toolbar((int)activeMode, s_ModeLabels, EditorStyles.miniButton);
+            if (EditorGUI.EndChangeCheck()) Mode = (FogPaintMode)mode;
+
+            float labelWidth = EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth = 62f;
+            BrushSizeMeters = EditorGUILayout.Slider("Size (m)", BrushSizeMeters, 0.5f, 40f);
+            BrushOpacity = EditorGUILayout.Slider("Opacity", BrushOpacity, 0.05f, 1f);
+            BrushHardness = EditorGUILayout.Slider("Hardness", BrushHardness, 0f, 0.99f);
+            EditorGUIUtility.labelWidth = labelWidth;
+            ShowMaskOverlay = GUILayout.Toggle(ShowMaskOverlay, "Show painted mask");
+
+            string tag = string.IsNullOrWhiteSpace(s.paintTargetTag) ? "any" : s.paintTargetTag;
+            bool needsTag = _surfaceObject != null && !_surfaceMatchesTag;
+            string status = needsTag ? $"Tag \"{_surfaceObject.name}\" as \"{tag}\"" : $"Painting on: {tag}";
+            using (new EditorGUI.DisabledScope(!needsTag))
+            {
+                if (GUILayout.Button(status, EditorStyles.miniButton))
+                    AssignTag(_surfaceObject, s.paintTargetTag);
+            }
+            GUILayout.Label("Shift erase   Ctrl smooth   [ ] size   Esc exit", EditorStyles.miniLabel);
+
+            GUILayout.EndArea();
+            Handles.EndGUI();
+        }
+
+        private static readonly string[] s_ModeLabels = { "Add", "Erase", "Smooth" };
+
+        public static void AssignTag(GameObject go, string tagName)
+        {
+            if (go == null || string.IsNullOrWhiteSpace(tagName)) return;
+            EnsureTag(tagName);
+            Undo.RecordObject(go, "Assign Paint Tag");
+            go.tag = tagName;
+            EditorUtility.SetDirty(go);
+            _surfaceMatchesTag = true;
+            FogPaintOverlay.Invalidate();
         }
         #endregion
 
@@ -236,7 +353,7 @@ namespace FogSimulation.Editor
             {
                 float stepDist = Vector2.Distance(_lastPaintUV, uv);
                 float maxStep = Mathf.Max((BrushSizeMeters / range.x) * 0.25f, 0.002f);
-                int steps = Mathf.Clamp(Mathf.CeilToInt(stepDist / maxStep), 1, 16);
+                int steps = Mathf.Clamp(Mathf.CeilToInt(stepDist / maxStep), 1, 64);
                 for (int i = 1; i <= steps; i++)
                 {
                     Vector2 sampleUV = Vector2.Lerp(_lastPaintUV, uv, i / (float)steps);
@@ -254,6 +371,7 @@ namespace FogSimulation.Editor
             tex.SetPixels32(_pixelCache);
             tex.Apply(false, false);
             FogSimulationPass.MarkPaintMaskDirty();
+            FogPaintOverlay.InvalidateColors();
         }
 
         private static void ApplyDab(Texture2D tex, Vector2 centerUV, float radiusU, float radiusV)
@@ -266,7 +384,7 @@ namespace FogSimulation.Editor
             int minY = Mathf.Clamp(Mathf.FloorToInt((centerUV.y - radiusV) * h), 0, h - 1);
             int maxY = Mathf.Clamp(Mathf.CeilToInt((centerUV.y + radiusV) * h), 0, h - 1);
 
-            if (Mode == FogPaintMode.Smooth)
+            if (_strokeMode == FogPaintMode.Smooth)
             {
                 for (int y = minY; y <= maxY; y++)
                 {
@@ -314,9 +432,9 @@ namespace FogSimulation.Editor
                     float cur = _pixelCache[idx].r / 255f;
                     float next = cur;
 
-                    if (Mode == FogPaintMode.Add)
+                    if (_strokeMode == FogPaintMode.Add)
                         next = Mathf.Lerp(cur, 1f, strength);
-                    else if (Mode == FogPaintMode.Erase)
+                    else if (_strokeMode == FogPaintMode.Erase)
                         next = Mathf.Lerp(cur, 0f, strength);
                     else
                         next = Mathf.Lerp(cur, _smoothBuffer[idx], falloff * opacity * 0.6f);
@@ -329,7 +447,7 @@ namespace FogSimulation.Editor
         #endregion
 
         #region AssetHelpers
-        public static Texture2D CreatePaintMaskAsset(FogSimulationSettings s, int resolution, string baseName)
+        public static Texture2D CreatePaintMaskAsset(FogSimulationSettings s, int resolution, string baseName, float fillValue)
         {
             EnsureFolderExists(PaintMasksFolder);
             int res = resolution >= 768 ? 1024 : 512;
@@ -346,7 +464,8 @@ namespace FogSimulation.Editor
             };
 
             var pixels = new Color32[res * res];
-            var fill = new Color32(255, 255, 255, 255);
+            byte fillByte = (byte)Mathf.RoundToInt(Mathf.Clamp01(fillValue) * 255f);
+            var fill = new Color32(fillByte, fillByte, fillByte, 255);
             for (int i = 0; i < pixels.Length; i++)
                 pixels[i] = fill;
 
@@ -362,6 +481,7 @@ namespace FogSimulation.Editor
             _smoothBuffer = new float[res * res];
             FitPaintBoundsToTargets(s);
             FogSimulationPass.MarkPaintMaskDirty();
+            FogPaintOverlay.Invalidate();
             return tex;
         }
 
@@ -379,9 +499,36 @@ namespace FogSimulation.Editor
             tex.Apply(false, false);
             _cachedTex = tex;
             _pixelCache = pixels;
+            _smoothBuffer = new float[count];
             EditorUtility.SetDirty(tex);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(tex);
             FogSimulationPass.MarkPaintMaskDirty();
+            FogPaintOverlay.Invalidate();
+            SceneView.RepaintAll();
+        }
+
+        public static bool IsMaskFull(Texture2D tex)
+        {
+            if (tex == null) return false;
+            EnsurePixelCache(tex);
+            int step = Mathf.Max(_pixelCache.Length / 4096, 1);
+            for (int i = 0; i < _pixelCache.Length; i += step)
+            {
+                if (_pixelCache[i].r < 250) return false;
+            }
+            return true;
+        }
+
+        public static bool FitPaintBoundsToZones(FogSimulationSettings s)
+        {
+            if (FogZone.Active.Count == 0) return false;
+            Bounds total = FogZone.Active[0].GetWorldBounds();
+            for (int i = 1; i < FogZone.Active.Count; i++)
+                total.Encapsulate(FogZone.Active[i].GetWorldBounds());
+            s.paintWorldMin = new Vector2(total.min.x - 5f, total.min.z - 5f);
+            s.paintWorldMax = new Vector2(total.max.x + 5f, total.max.z + 5f);
+            FogPaintOverlay.Invalidate();
+            return true;
         }
 
         public static void FitPaintBoundsToTargets(FogSimulationSettings s)
@@ -445,7 +592,7 @@ namespace FogSimulation.Editor
         }
         #endregion
 
-        #region TagAndLayerUtility
+        #region TagUtility
         public static bool TagExists(string tagName)
         {
             if (string.IsNullOrWhiteSpace(tagName)) return false;
@@ -468,34 +615,6 @@ namespace FogSimulation.Editor
             tagsProp.InsertArrayElementAtIndex(tagsProp.arraySize);
             tagsProp.GetArrayElementAtIndex(tagsProp.arraySize - 1).stringValue = tagName;
             tagManager.ApplyModifiedProperties();
-        }
-
-        public static bool LayerExists(string layerName)
-        {
-            if (string.IsNullOrWhiteSpace(layerName)) return false;
-            return LayerMask.NameToLayer(layerName) >= 0;
-        }
-
-        public static bool EnsureLayer(string layerName)
-        {
-            if (string.IsNullOrWhiteSpace(layerName)) return false;
-            if (LayerExists(layerName)) return true;
-
-            UnityEngine.Object[] assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/TagManager.asset");
-            if (assets == null || assets.Length == 0) return false;
-            SerializedObject tagManager = new SerializedObject(assets[0]);
-            SerializedProperty layersProp = tagManager.FindProperty("layers");
-            for (int i = 8; i < layersProp.arraySize; i++)
-            {
-                SerializedProperty sp = layersProp.GetArrayElementAtIndex(i);
-                if (string.IsNullOrEmpty(sp.stringValue))
-                {
-                    sp.stringValue = layerName;
-                    tagManager.ApplyModifiedProperties();
-                    return true;
-                }
-            }
-            return false;
         }
         #endregion
     }

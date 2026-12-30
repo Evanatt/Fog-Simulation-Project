@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -10,6 +11,22 @@ namespace FogSimulation.Editor
         public override void OnInspectorGUI()
         {
             var zone = (FogZone)target;
+            FogSimulationFeature feature = FogSimulationFeature.Instance;
+            if (feature != null && !feature.settings.useZones)
+            {
+                EditorGUILayout.HelpBox("Use Fog Zones is off, so this zone will not show in Play mode.", MessageType.Warning);
+                if (GUILayout.Button("Turn On Fog Zones"))
+                {
+                    Undo.RecordObject(feature, "Turn On Fog Zones");
+                    feature.settings.useZones = true;
+                    EditorUtility.SetDirty(feature);
+                }
+            }
+            DrawZoneFields(zone, true);
+        }
+
+        public static void DrawZoneFields(FogZone zone, bool detailed)
+        {
             EditorGUI.BeginChangeCheck();
 
             FogZoneShape shape = (FogZoneShape)EditorGUILayout.EnumPopup("Shape", zone.shape);
@@ -17,170 +34,202 @@ namespace FogSimulation.Editor
             float width = zone.width;
             float depth = zone.depth;
 
-            if (shape == FogZoneShape.Cylinder)
+            if (zone.shape == FogZoneShape.Cylinder)
             {
                 radius = Mathf.Max(EditorGUILayout.FloatField("Radius (m)", zone.radius), 0.5f);
             }
-            else if (shape == FogZoneShape.Box || shape == FogZoneShape.Rectangle)
+            else if (zone.shape != FogZoneShape.Polygon)
             {
                 width = Mathf.Max(EditorGUILayout.FloatField("Width (m)", zone.width), 0.5f);
                 depth = Mathf.Max(EditorGUILayout.FloatField("Depth (m)", zone.depth), 0.5f);
             }
             else
             {
-                zone.EnsurePolygonValid();
-                EditorGUILayout.LabelField($"Polygon Vertices ({zone.polygonPoints.Count}/{FogZone.MAX_POLYGON_POINTS})", EditorStyles.boldLabel);
-                for (int i = 0; i < zone.polygonPoints.Count; i++)
-                {
-                    Vector2 pt = EditorGUILayout.Vector2Field($"Vertex {i}", zone.polygonPoints[i]);
-                    if (pt != zone.polygonPoints[i])
-                    {
-                        Undo.RecordObject(zone, "Edit Polygon Vertex");
-                        zone.polygonPoints[i] = pt;
-                        EditorUtility.SetDirty(zone);
-                    }
-                }
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    if (GUILayout.Button("Add Vertex") && zone.polygonPoints.Count < FogZone.MAX_POLYGON_POINTS)
-                    {
-                        Undo.RecordObject(zone, "Add Polygon Vertex");
-                        Vector2 last = zone.polygonPoints[zone.polygonPoints.Count - 1];
-                        Vector2 first = zone.polygonPoints[0];
-                        zone.polygonPoints.Add((last + first) * 0.5f);
-                        EditorUtility.SetDirty(zone);
-                    }
-                    if (GUILayout.Button("Remove Last") && zone.polygonPoints.Count > 3)
-                    {
-                        Undo.RecordObject(zone, "Remove Polygon Vertex");
-                        zone.polygonPoints.RemoveAt(zone.polygonPoints.Count - 1);
-                        EditorUtility.SetDirty(zone);
-                    }
-                }
+                EditorGUILayout.LabelField("Vertices", $"{zone.polygonPoints.Count} / {FogZone.MAX_POLYGON_POINTS}");
+                if (detailed)
+                    EditorGUILayout.HelpBox("In the Scene view: drag a vertex to move it, click a + to insert one, Ctrl+click a vertex to delete it.", MessageType.None);
             }
 
-            EditorGUILayout.Space(4);
             float minHeight = EditorGUILayout.FloatField("Min Height", zone.minHeight);
             float maxHeight = Mathf.Max(EditorGUILayout.FloatField("Max Height", zone.maxHeight), minHeight + 0.1f);
             float baseDensity = EditorGUILayout.Slider("Base Density", zone.baseDensity, 0f, 2f);
-            float edgeSoftness = EditorGUILayout.Slider("Edge Softness", zone.edgeSoftness, 0f, 1f);
+            float edgeSoftness = zone.edgeSoftness;
+            if (!zone.useBoundsAsCollider)
+                edgeSoftness = EditorGUILayout.Slider("Edge Softness", zone.edgeSoftness, 0f, 1f);
 
-            EditorGUILayout.Space(4);
             FogZoneWindMode windMode = (FogZoneWindMode)EditorGUILayout.EnumPopup("Wind Mode", zone.windMode);
-            Vector2 customDir = zone.customWindDirection;
-            float customSpeed = zone.customWindSpeed;
-            if (windMode == FogZoneWindMode.Custom)
+            Vector2 windDirection = zone.customWindDirection;
+            float windSpeed = zone.customWindSpeed;
+            if (zone.windMode == FogZoneWindMode.Custom)
             {
-                customDir = EditorGUILayout.Vector2Field("Wind Direction (XZ)", zone.customWindDirection);
-                customSpeed = EditorGUILayout.Slider("Wind Speed", zone.customWindSpeed, 0f, 5f);
+                windDirection = EditorGUILayout.Vector2Field("Wind Direction (XZ)", zone.customWindDirection);
+                windSpeed = EditorGUILayout.Slider("Wind Speed", zone.customWindSpeed, 0f, 5f);
             }
 
-            EditorGUILayout.Space(4);
             bool useBounds = EditorGUILayout.Toggle("Use Bounds as Collider", zone.useBoundsAsCollider);
             float falloff = zone.boundaryFalloffMeters;
-            if (useBounds)
+            if (zone.useBoundsAsCollider)
                 falloff = EditorGUILayout.Slider("Boundary Falloff (m)", zone.boundaryFalloffMeters, 0.1f, 10f);
 
-            Color gizmoCol = EditorGUILayout.ColorField("Gizmo Color", zone.gizmoColor);
+            Color gizmoColor = zone.gizmoColor;
+            if (detailed)
+                gizmoColor = EditorGUILayout.ColorField("Gizmo Color", zone.gizmoColor);
 
-            if (EditorGUI.EndChangeCheck())
-            {
-                Undo.RecordObject(zone, "Edit Fog Zone");
-                zone.shape = shape;
-                zone.radius = radius;
-                zone.width = width;
-                zone.depth = depth;
-                zone.minHeight = minHeight;
-                zone.maxHeight = maxHeight;
-                zone.baseDensity = baseDensity;
-                zone.edgeSoftness = edgeSoftness;
-                zone.windMode = windMode;
-                zone.customWindDirection = customDir;
-                zone.customWindSpeed = customSpeed;
-                zone.useBoundsAsCollider = useBounds;
-                zone.boundaryFalloffMeters = falloff;
-                zone.gizmoColor = gizmoCol;
-                zone.SyncBoundaryCollider();
-                EditorUtility.SetDirty(zone);
-            }
+            if (!EditorGUI.EndChangeCheck()) return;
+
+            Undo.RecordObject(zone, "Edit Fog Zone");
+            zone.radius = radius;
+            zone.width = width;
+            zone.depth = depth;
+            zone.minHeight = minHeight;
+            zone.maxHeight = maxHeight;
+            zone.baseDensity = baseDensity;
+            zone.edgeSoftness = edgeSoftness;
+            zone.windMode = windMode;
+            zone.customWindDirection = windDirection;
+            zone.customWindSpeed = windSpeed;
+            zone.useBoundsAsCollider = useBounds;
+            zone.boundaryFalloffMeters = falloff;
+            zone.gizmoColor = gizmoColor;
+            zone.SetShape(shape);
+            MarkEdited(zone);
+        }
+
+        private static void MarkEdited(FogZone zone)
+        {
+            EditorUtility.SetDirty(zone);
+            EditorApplication.QueuePlayerLoopUpdate();
+            SceneView.RepaintAll();
         }
         #endregion
 
         #region SceneHandles
         private void OnSceneGUI()
         {
+            if (FogPaintTool.Enabled) return;
+
             var zone = (FogZone)target;
-            Transform t = zone.transform;
-            Vector3 center = t.position;
+            Handles.color = zone.useBoundsAsCollider ? new Color(1f, 0.72f, 0.22f, 1f) : new Color(0.45f, 0.85f, 1f, 1f);
+
+            if (zone.shape == FogZoneShape.Cylinder) DrawCylinderHandles(zone);
+            else if (zone.shape == FogZoneShape.Polygon) DrawPolygonHandles(zone);
+            else DrawBoxHandles(zone);
+
+            DrawHeightHandles(zone);
+        }
+
+        private static void DrawCylinderHandles(FogZone zone)
+        {
+            Vector3 center = zone.TransformLocalXZToWorld(Vector2.zero, zone.minHeight);
+            EditorGUI.BeginChangeCheck();
+            float radius = Handles.RadiusHandle(Quaternion.identity, center, zone.radius, true);
+            if (EditorGUI.EndChangeCheck())
+            {
+                Undo.RecordObject(zone, "Resize Fog Zone");
+                zone.radius = Mathf.Max(radius, 0.5f);
+                MarkEdited(zone);
+            }
+            Handles.Label(center + Vector3.right * zone.radius, $"  R {zone.radius:F1} m");
+        }
+
+        private static void DrawBoxHandles(FogZone zone)
+        {
+            DrawSideHandle(zone, Vector2.right, true);
+            DrawSideHandle(zone, Vector2.left, true);
+            DrawSideHandle(zone, Vector2.up, false);
+            DrawSideHandle(zone, Vector2.down, false);
+            Handles.Label(
+                zone.TransformLocalXZToWorld(new Vector2(zone.width, zone.depth) * 0.5f, zone.minHeight),
+                $"  {zone.width:F1} x {zone.depth:F1} m");
+        }
+
+        private static void DrawSideHandle(FogZone zone, Vector2 side, bool alongWidth)
+        {
+            float half = (alongWidth ? zone.width : zone.depth) * 0.5f;
+            Vector3 center = zone.TransformLocalXZToWorld(Vector2.zero, zone.minHeight);
+            Vector3 pos = zone.TransformLocalXZToWorld(side * half, zone.minHeight);
+            Vector3 dir = (zone.TransformLocalXZToWorld(side, zone.minHeight) - center).normalized;
 
             EditorGUI.BeginChangeCheck();
-            Handles.color = zone.gizmoColor;
+            Vector3 moved = Handles.Slider(pos, dir, HandleUtility.GetHandleSize(pos) * 0.09f, Handles.DotHandleCap, 0f);
+            if (!EditorGUI.EndChangeCheck()) return;
 
-            float newRadius = zone.radius;
-            float newWidth = zone.width;
-            float newDepth = zone.depth;
+            Undo.RecordObject(zone, "Resize Fog Zone");
+            float size = Mathf.Max(Vector3.Dot(moved - center, dir) * 2f, 0.5f);
+            if (alongWidth) zone.width = size;
+            else zone.depth = size;
+            MarkEdited(zone);
+        }
 
-            if (zone.shape == FogZoneShape.Cylinder)
+        private static void DrawPolygonHandles(FogZone zone)
+        {
+            zone.EnsurePolygonValid();
+            List<Vector2> points = zone.polygonPoints;
+            bool deleting = Event.current.control && points.Count > 3;
+            Color baseColor = Handles.color;
+
+            for (int i = 0; i < points.Count; i++)
             {
-                Vector3 baseCenter = new Vector3(center.x, center.y + zone.minHeight, center.z);
-                newRadius = Mathf.Max(Handles.RadiusHandle(Quaternion.identity, baseCenter, zone.radius), 0.5f);
-            }
-            else if (zone.shape == FogZoneShape.Box || zone.shape == FogZoneShape.Rectangle)
-            {
-                float hw = Mathf.Max(zone.width, 0.5f) * 0.5f;
-                float hd = Mathf.Max(zone.depth, 0.5f) * 0.5f;
-                Vector3 right = zone.TransformLocalXZToWorld(Vector2.right, zone.minHeight) - new Vector3(center.x, center.y + zone.minHeight, center.z);
-                Vector3 fwd = zone.TransformLocalXZToWorld(Vector2.up, zone.minHeight) - new Vector3(center.x, center.y + zone.minHeight, center.z);
-                right.Normalize();
-                fwd.Normalize();
+                Vector3 pos = zone.TransformLocalXZToWorld(points[i], zone.minHeight);
+                float size = HandleUtility.GetHandleSize(pos) * 0.09f;
 
-                Vector3 pxPos = zone.TransformLocalXZToWorld(new Vector2(hw, 0f), zone.minHeight);
-                Vector3 pzPos = zone.TransformLocalXZToWorld(new Vector2(0f, hd), zone.minHeight);
-                float hs = HandleUtility.GetHandleSize(pxPos) * 0.1f;
-
-                Vector3 movedX = Handles.Slider(pxPos, right, hs, Handles.CubeHandleCap, 0.05f);
-                Vector3 movedZ = Handles.Slider(pzPos, fwd, hs, Handles.CubeHandleCap, 0.05f);
-
-                newWidth = Mathf.Max(Vector3.Dot(movedX - new Vector3(center.x, center.y + zone.minHeight, center.z), right) * 2f, 0.5f);
-                newDepth = Mathf.Max(Vector3.Dot(movedZ - new Vector3(center.x, center.y + zone.minHeight, center.z), fwd) * 2f, 0.5f);
-            }
-            else
-            {
-                zone.EnsurePolygonValid();
-                for (int i = 0; i < zone.polygonPoints.Count; i++)
+                if (deleting)
                 {
-                    Vector3 wp = zone.TransformLocalXZToWorld(zone.polygonPoints[i], zone.minHeight);
-                    EditorGUI.BeginChangeCheck();
-                    Vector3 moved = Handles.PositionHandle(wp, Quaternion.identity);
-                    if (EditorGUI.EndChangeCheck())
+                    Handles.color = new Color(1f, 0.3f, 0.25f, 1f);
+                    if (Handles.Button(pos, Quaternion.identity, size, size * 1.4f, Handles.DotHandleCap))
                     {
-                        Undo.RecordObject(zone, "Move Polygon Vertex");
-                        zone.polygonPoints[i] = zone.TransformWorldToLocalXZ(moved);
-                        zone.SyncBoundaryCollider();
-                        EditorUtility.SetDirty(zone);
+                        Undo.RecordObject(zone, "Delete Zone Vertex");
+                        points.RemoveAt(i);
+                        MarkEdited(zone);
+                        return;
                     }
+                    Handles.color = baseColor;
+                    continue;
+                }
+
+                EditorGUI.BeginChangeCheck();
+                Vector3 moved = Handles.Slider2D(pos, Vector3.up, Vector3.right, Vector3.forward, size, Handles.DotHandleCap, 0f);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(zone, "Move Zone Vertex");
+                    points[i] = zone.TransformWorldToLocalXZ(moved);
+                    MarkEdited(zone);
                 }
             }
 
-            Vector3 topHandlePos = new Vector3(center.x, center.y + zone.maxHeight, center.z);
-            float handleSizeTop = HandleUtility.GetHandleSize(topHandlePos) * 0.12f;
-            Vector3 movedTop = Handles.Slider(topHandlePos, Vector3.up, handleSizeTop, Handles.ConeHandleCap, 0.05f);
+            if (deleting || points.Count >= FogZone.MAX_POLYGON_POINTS) return;
 
-            Vector3 botHandlePos = new Vector3(center.x, center.y + zone.minHeight, center.z);
-            float handleSizeBot = HandleUtility.GetHandleSize(botHandlePos) * 0.12f;
-            Vector3 movedBot = Handles.Slider(botHandlePos, Vector3.down, handleSizeBot, Handles.ConeHandleCap, 0.05f);
-
-            if (EditorGUI.EndChangeCheck())
+            for (int i = 0; i < points.Count; i++)
             {
-                Undo.RecordObject(zone, "Edit Fog Zone");
-                zone.radius = newRadius;
-                zone.width = newWidth;
-                zone.depth = newDepth;
-                zone.minHeight = movedBot.y - center.y;
-                zone.maxHeight = Mathf.Max(movedTop.y - center.y, zone.minHeight + 0.1f);
-                zone.SyncBoundaryCollider();
-                EditorUtility.SetDirty(zone);
+                Vector2 mid = (points[i] + points[(i + 1) % points.Count]) * 0.5f;
+                Vector3 pos = zone.TransformLocalXZToWorld(mid, zone.minHeight);
+                float size = HandleUtility.GetHandleSize(pos) * 0.07f;
+                Handles.Label(pos, " +", EditorStyles.boldLabel);
+                if (Handles.Button(pos, Quaternion.Euler(90f, 0f, 0f), size, size * 1.6f, Handles.CircleHandleCap))
+                {
+                    Undo.RecordObject(zone, "Insert Zone Vertex");
+                    points.Insert(i + 1, mid);
+                    MarkEdited(zone);
+                    return;
+                }
             }
+        }
+
+        private static void DrawHeightHandles(FogZone zone)
+        {
+            Vector3 origin = zone.transform.position;
+            Vector3 top = origin + Vector3.up * zone.maxHeight;
+            Vector3 bottom = origin + Vector3.up * zone.minHeight;
+
+            EditorGUI.BeginChangeCheck();
+            Vector3 movedTop = Handles.Slider(top, Vector3.up, HandleUtility.GetHandleSize(top) * 0.18f, Handles.ConeHandleCap, 0f);
+            Vector3 movedBottom = Handles.Slider(bottom, Vector3.down, HandleUtility.GetHandleSize(bottom) * 0.18f, Handles.ConeHandleCap, 0f);
+            if (!EditorGUI.EndChangeCheck()) return;
+
+            Undo.RecordObject(zone, "Change Fog Zone Height");
+            zone.minHeight = movedBottom.y - origin.y;
+            zone.maxHeight = Mathf.Max(movedTop.y - origin.y, zone.minHeight + 0.1f);
+            MarkEdited(zone);
         }
         #endregion
     }

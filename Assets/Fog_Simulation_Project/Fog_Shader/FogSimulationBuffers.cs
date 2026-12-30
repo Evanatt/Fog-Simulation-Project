@@ -20,7 +20,8 @@ namespace FogSimulation
         private RTHandle _upperHandleB;
 
         private RTHandle _zoneMapHandle;
-        private RTHandle _boundaryMaskHandle;
+        private RTHandle _zoneFarHandle;
+        private RTHandle _zoneFieldHandle;
         private RTHandle _paintSmoothHandle;
 
         private RTHandle _lastDensityHandle;
@@ -45,15 +46,14 @@ namespace FogSimulation
         #endregion
 
         #region Constants
-        private const int ZONE_MAP_RES = 256;
-        private const int BOUNDARY_MAP_RES = 256;
+        private const int ZONE_MAP_RES = 512;
         #endregion
 
         #region PublicPreviewAccessors
         public Texture DensityTexture => _lastDensityHandle;
         public Texture UpperTexture => _lastUpperHandle;
         public Texture ZoneMapTexture => _zoneMapHandle;
-        public Texture BoundaryMaskTexture => _boundaryMaskHandle;
+        public Texture ZoneFieldTexture => _zoneFieldHandle;
         public Texture PaintPreviewTexture => GetActivePaintTexture();
         #endregion
 
@@ -101,9 +101,9 @@ namespace FogSimulation
             bool reallocDens = _densityHandleA == null || _densityHandleA.rt == null || _densityHandleA.rt.width != densRes;
             bool reallocVel = _velocityHandleA == null || _velocityHandleA.rt == null || _velocityHandleA.rt.width != velRes;
             bool reallocZone = _zoneMapHandle == null || _zoneMapHandle.rt == null || _zoneMapHandle.rt.width != ZONE_MAP_RES;
-            bool reallocBoundary = _boundaryMaskHandle == null || _boundaryMaskHandle.rt == null || _boundaryMaskHandle.rt.width != BOUNDARY_MAP_RES;
+            bool reallocField = _zoneFieldHandle == null || _zoneFieldHandle.rt == null || _zoneFarHandle == null || _zoneFarHandle.rt == null;
 
-            if (!reallocDens && !reallocVel && !reallocZone && !reallocBoundary) return;
+            if (!reallocDens && !reallocVel && !reallocZone && !reallocField) return;
 
             if (reallocDens)
             {
@@ -139,11 +139,12 @@ namespace FogSimulation
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneMapHandle, zDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneMap");
             }
 
-            if (reallocBoundary)
+            if (reallocField)
             {
-                var bDesc = new RenderTextureDescriptor(BOUNDARY_MAP_RES, BOUNDARY_MAP_RES, GraphicsFormat.R16_SFloat, GraphicsFormat.None)
+                var fDesc = new RenderTextureDescriptor(ZONE_MAP_RES, ZONE_MAP_RES, GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.None)
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
-                RenderingUtils.ReAllocateHandleIfNeeded(ref _boundaryMaskHandle, bDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogBoundaryMask");
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneFieldHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneField");
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneFarHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneFar");
             }
 
             var initCmd = CommandBufferPool.Get("FogRTInit");
@@ -174,10 +175,12 @@ namespace FogSimulation
                 initCmd.ClearRenderTarget(false, true, new Color(1f, 1f, 0f, 1f));
             }
 
-            if (reallocBoundary)
+            if (reallocField)
             {
-                initCmd.SetRenderTarget(_boundaryMaskHandle);
-                initCmd.ClearRenderTarget(false, true, Color.white);
+                initCmd.SetRenderTarget(_zoneFieldHandle);
+                initCmd.ClearRenderTarget(false, true, new Color(0f, 0f, 100f, 0f));
+                initCmd.SetRenderTarget(_zoneFarHandle);
+                initCmd.ClearRenderTarget(false, true, Color.clear);
             }
 
             Graphics.ExecuteCommandBuffer(initCmd);
@@ -240,7 +243,8 @@ namespace FogSimulation
             _upperHandleA?.Release();
             _upperHandleB?.Release();
             _zoneMapHandle?.Release();
-            _boundaryMaskHandle?.Release();
+            _zoneFarHandle?.Release();
+            _zoneFieldHandle?.Release();
             _paintSmoothHandle?.Release();
 
             _densityHandleA = _densityHandleB = null;
@@ -248,7 +252,8 @@ namespace FogSimulation
             _pressureHandleA = _pressureHandleB = null;
             _upperHandleA = _upperHandleB = null;
             _zoneMapHandle = null;
-            _boundaryMaskHandle = null;
+            _zoneFarHandle = null;
+            _zoneFieldHandle = null;
             _paintSmoothHandle = null;
 
             _lastDensityHandle = _lastVelocityHandle = _lastPressureHandle = _lastUpperHandle = null;

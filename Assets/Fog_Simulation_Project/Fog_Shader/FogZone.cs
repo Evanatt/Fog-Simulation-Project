@@ -83,15 +83,14 @@ namespace FogSimulation
         #endregion
 
         #region Internal
+        private const int CylinderSegments = 32;
+        private readonly List<Mesh> _colliderMeshes = new List<Mesh>();
+        private readonly List<Vector2> _outline = new List<Vector2>(CylinderSegments);
+        private int _colliderHash;
+        private bool _colliderDirty = true;
 #if UNITY_EDITOR
         private Mesh _previewMesh;
-        private FogZoneShape _lastMeshShape = (FogZoneShape)(-1);
-        private float _lastMeshRadius;
-        private float _lastMeshWidth;
-        private float _lastMeshDepth;
-        private float _lastMeshMinH;
-        private float _lastMeshMaxH;
-        private int _lastPolyHash;
+        private int _previewHash;
 #endif
         #endregion
 
@@ -100,6 +99,17 @@ namespace FogSimulation
         public float WorldMaxY => transform.position.y + Mathf.Max(maxHeight, minHeight + 0.1f);
         public float Height => Mathf.Max(maxHeight - minHeight, 0.1f);
         public Vector2 CenterXZ => new Vector2(transform.position.x, transform.position.z);
+
+        public float Inradius
+        {
+            get
+            {
+                if (shape == FogZoneShape.Cylinder) return Mathf.Max(radius, 0.5f);
+                if (shape != FogZoneShape.Polygon) return Mathf.Max(Mathf.Min(width, depth), 0.5f) * 0.5f;
+                Vector3 ext = GetWorldBounds().extents;
+                return Mathf.Max(Mathf.Min(ext.x, ext.z), 0.25f);
+            }
+        }
 
         public bool OverlapsHeight(float floorY, float topY)
         {
@@ -220,25 +230,121 @@ namespace FogSimulation
         }
         #endregion
 
+        #region ShapeEditing
+        public void GetLocalOutline(List<Vector2> result)
+        {
+            result.Clear();
+            if (shape == FogZoneShape.Cylinder)
+            {
+                float r = Mathf.Max(radius, 0.5f);
+                for (int i = 0; i < CylinderSegments; i++)
+                {
+                    float a = i * (Mathf.PI * 2f / CylinderSegments);
+                    result.Add(new Vector2(Mathf.Cos(a) * r, Mathf.Sin(a) * r));
+                }
+                return;
+            }
+
+            if (shape == FogZoneShape.Polygon)
+            {
+                EnsurePolygonValid();
+                for (int i = 0; i < polygonPoints.Count; i++)
+                    result.Add(polygonPoints[i]);
+                return;
+            }
+
+            float hw = Mathf.Max(width, 0.5f) * 0.5f;
+            float hd = Mathf.Max(depth, 0.5f) * 0.5f;
+            result.Add(new Vector2(-hw, -hd));
+            result.Add(new Vector2(hw, -hd));
+            result.Add(new Vector2(hw, hd));
+            result.Add(new Vector2(-hw, hd));
+        }
+
+        public void SetShape(FogZoneShape newShape)
+        {
+            if (newShape == shape) return;
+
+            if (newShape == FogZoneShape.Polygon)
+            {
+                GetLocalOutline(_outline);
+                int stride = shape == FogZoneShape.Cylinder ? CylinderSegments / 8 : 1;
+                if (polygonPoints == null) polygonPoints = new List<Vector2>();
+                polygonPoints.Clear();
+                for (int i = 0; i < _outline.Count; i += stride)
+                    polygonPoints.Add(_outline[i]);
+            }
+            else if (newShape != FogZoneShape.Cylinder && shape == FogZoneShape.Cylinder)
+            {
+                width = radius * 2f;
+                depth = radius * 2f;
+            }
+            else if (newShape == FogZoneShape.Cylinder && shape != FogZoneShape.Polygon)
+            {
+                radius = Mathf.Max(width, depth) * 0.5f;
+            }
+
+            shape = newShape;
+            _colliderDirty = true;
+        }
+
+        private int ComputeShapeHash()
+        {
+            unchecked
+            {
+                int hash = (int)shape * 397 + 17;
+                hash = hash * 31 + minHeight.GetHashCode();
+                hash = hash * 31 + maxHeight.GetHashCode();
+                if (shape == FogZoneShape.Cylinder) return hash * 31 + radius.GetHashCode();
+                if (shape != FogZoneShape.Polygon) return (hash * 31 + width.GetHashCode()) * 31 + depth.GetHashCode();
+                if (polygonPoints == null) return hash;
+                for (int i = 0; i < polygonPoints.Count; i++)
+                {
+                    hash = hash * 31 + polygonPoints[i].x.GetHashCode();
+                    hash = hash * 31 + polygonPoints[i].y.GetHashCode();
+                }
+                return hash;
+            }
+        }
+        #endregion
+
         #region Lifecycle
         private void OnEnable()
         {
             if (!Active.Contains(this))
                 Active.Add(this);
             EnsurePolygonValid();
+            _colliderDirty = true;
+        }
+
+        private void Update()
+        {
+            int hash = useBoundsAsCollider ? ComputeShapeHash() : 0;
+            if (!_colliderDirty && hash == _colliderHash) return;
+            _colliderHash = hash;
+            _colliderDirty = false;
             SyncBoundaryCollider();
         }
 
         private void OnDisable()
         {
             Active.Remove(this);
-#if UNITY_EDITOR
-            if (_previewMesh != null)
+            Transform child = transform.Find(BoundsChildName);
+            if (child != null)
             {
-                DestroyImmediate(_previewMesh);
-                _previewMesh = null;
+                Collider[] cols = child.GetComponents<Collider>();
+                for (int i = 0; i < cols.Length; i++)
+                    cols[i].enabled = false;
             }
+#if UNITY_EDITOR
+            FogZoneMesh.Release(_previewMesh);
+            _previewMesh = null;
 #endif
+        }
+
+        private void OnDestroy()
+        {
+            ReleaseColliderMeshes();
         }
 
         private void OnValidate()
@@ -249,139 +355,103 @@ namespace FogSimulation
             if (maxHeight < minHeight + 0.1f) maxHeight = minHeight + 0.1f;
             if (boundaryFalloffMeters < 0.1f) boundaryFalloffMeters = 0.1f;
             EnsurePolygonValid();
-            SyncBoundaryCollider();
+            _colliderDirty = true;
         }
         #endregion
 
         #region BoundsCollider
-        public void SyncBoundaryCollider()
+        private void SyncBoundaryCollider()
         {
             Transform child = transform.Find(BoundsChildName);
 
+            if (child != null)
+            {
+                Collider[] old = child.GetComponents<Collider>();
+                for (int i = 0; i < old.Length; i++)
+                    DestroySafe(old[i]);
+            }
+            ReleaseColliderMeshes();
+
             if (!useBoundsAsCollider)
             {
-                if (child != null)
-                {
-                    if (Application.isPlaying)
-                        Destroy(child.gameObject);
-                    else
-                        DestroyImmediate(child.gameObject);
-                }
+                if (child != null) DestroySafe(child.gameObject);
                 return;
             }
 
             if (child == null)
             {
-                GameObject go = new GameObject(BoundsChildName);
-                go.hideFlags = HideFlags.DontSaveInBuild;
+                var go = new GameObject(BoundsChildName);
+                go.hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild | HideFlags.NotEditable;
                 child = go.transform;
                 child.SetParent(transform, false);
             }
 
+            child.gameObject.layer = gameObject.layer;
             child.localPosition = Vector3.zero;
-            child.localRotation = Quaternion.identity;
-            child.localScale = Vector3.one;
+            child.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+            child.localScale = InverseScale(transform.lossyScale);
 
-            float h = Height;
-            float midY = (minHeight + Mathf.Max(maxHeight, minHeight + 0.1f)) * 0.5f;
-
-            if (shape == FogZoneShape.Cylinder)
-            {
-                RemoveColliderIfTypeMismatch<CapsuleCollider>(child.gameObject);
-                CapsuleCollider cap = child.GetComponent<CapsuleCollider>();
-                if (cap == null) cap = child.gameObject.AddComponent<CapsuleCollider>();
-                cap.isTrigger = true;
-                cap.center = new Vector3(0f, midY, 0f);
-                cap.radius = Mathf.Max(radius, 0.5f);
-                cap.height = Mathf.Max(h, cap.radius * 2f);
-            }
-            else if (shape == FogZoneShape.Box || shape == FogZoneShape.Rectangle)
-            {
-                RemoveColliderIfTypeMismatch<BoxCollider>(child.gameObject);
-                BoxCollider box = child.GetComponent<BoxCollider>();
-                if (box == null) box = child.gameObject.AddComponent<BoxCollider>();
-                box.isTrigger = true;
-                box.center = new Vector3(0f, midY, 0f);
-                box.size = new Vector3(Mathf.Max(width, 0.5f), h, Mathf.Max(depth, 0.5f));
-            }
-            else
-            {
-                RemoveColliderIfTypeMismatch<MeshCollider>(child.gameObject);
-                MeshCollider mc = child.GetComponent<MeshCollider>();
-                if (mc == null) mc = child.gameObject.AddComponent<MeshCollider>();
-                mc.convex = true;
-                mc.isTrigger = true;
-#if UNITY_EDITOR
-                EnsurePreviewMesh();
-                mc.sharedMesh = _previewMesh;
-#else
-                mc.sharedMesh = BuildPolygonVolumeMesh();
-#endif
-            }
-        }
-
-        private static void RemoveColliderIfTypeMismatch<T>(GameObject go) where T : Collider
-        {
-            Collider[] cols = go.GetComponents<Collider>();
-            for (int i = 0; i < cols.Length; i++)
-            {
-                if (!(cols[i] is T))
-                {
-                    if (Application.isPlaying) Destroy(cols[i]);
-                    else DestroyImmediate(cols[i]);
-                }
-            }
-        }
-
-        private Mesh BuildPolygonVolumeMesh()
-        {
-            EnsurePolygonValid();
-            int n = polygonPoints.Count;
-            Vector3[] verts = new Vector3[n * 2];
             float yMin = minHeight;
-            float yMax = Mathf.Max(maxHeight, minHeight + 0.1f);
+            float yMax = minHeight + Height;
 
-            for (int i = 0; i < n; i++)
+            if (shape == FogZoneShape.Box || shape == FogZoneShape.Rectangle)
             {
-                Vector2 p = polygonPoints[i];
-                verts[i] = new Vector3(p.x, yMin, p.y);
-                verts[i + n] = new Vector3(p.x, yMax, p.y);
+                BoxCollider box = child.gameObject.AddComponent<BoxCollider>();
+                box.isTrigger = true;
+                box.center = new Vector3(0f, (yMin + yMax) * 0.5f, 0f);
+                box.size = new Vector3(Mathf.Max(width, 0.5f), yMax - yMin, Mathf.Max(depth, 0.5f));
+                return;
             }
 
-            List<int> tris = new List<int>(n * 12);
-            for (int i = 1; i < n - 1; i++)
+            GetLocalOutline(_outline);
+            if (FogZoneMesh.IsConvex(_outline))
             {
-                tris.Add(0);
-                tris.Add(i);
-                tris.Add(i + 1);
-
-                tris.Add(n);
-                tris.Add(n + i + 1);
-                tris.Add(n + i);
+                AddPrismCollider(child.gameObject, _outline, yMin, yMax);
+                return;
             }
 
-            for (int i = 0; i < n; i++)
+            var tris = new List<int>();
+            var piece = new List<Vector2>(3);
+            FogZoneMesh.Triangulate(_outline, tris);
+            for (int i = 0; i < tris.Count; i += 3)
             {
-                int next = (i + 1) % n;
-                int b0 = i;
-                int b1 = next;
-                int t0 = i + n;
-                int t1 = next + n;
-
-                tris.Add(b0);
-                tris.Add(t0);
-                tris.Add(t1);
-
-                tris.Add(b0);
-                tris.Add(t1);
-                tris.Add(b1);
+                piece.Clear();
+                piece.Add(_outline[tris[i]]);
+                piece.Add(_outline[tris[i + 1]]);
+                piece.Add(_outline[tris[i + 2]]);
+                AddPrismCollider(child.gameObject, piece, yMin, yMax);
             }
+        }
 
-            Mesh m = new Mesh { name = "FogZonePolygon" };
-            m.vertices = verts;
-            m.triangles = tris.ToArray();
-            m.RecalculateNormals();
-            return m;
+        private void AddPrismCollider(GameObject go, List<Vector2> outline, float yMin, float yMax)
+        {
+            Mesh mesh = FogZoneMesh.BuildPrism(outline, yMin, yMax, "FogZoneCollider");
+            _colliderMeshes.Add(mesh);
+            MeshCollider mc = go.AddComponent<MeshCollider>();
+            mc.convex = true;
+            mc.isTrigger = true;
+            mc.sharedMesh = mesh;
+        }
+
+        private void ReleaseColliderMeshes()
+        {
+            for (int i = 0; i < _colliderMeshes.Count; i++)
+                FogZoneMesh.Release(_colliderMeshes[i]);
+            _colliderMeshes.Clear();
+        }
+
+        private static Vector3 InverseScale(Vector3 s)
+        {
+            return new Vector3(
+                Mathf.Abs(s.x) > 1e-4f ? 1f / s.x : 1f,
+                Mathf.Abs(s.y) > 1e-4f ? 1f / s.y : 1f,
+                Mathf.Abs(s.z) > 1e-4f ? 1f / s.z : 1f);
+        }
+
+        private static void DestroySafe(Object obj)
+        {
+            if (Application.isPlaying) Destroy(obj);
+            else DestroyImmediate(obj);
         }
         #endregion
 
@@ -403,6 +473,7 @@ namespace FogSimulation
             if (FogSimulationFeature.Instance != null && FogSimulationFeature.Instance.settings != null)
             {
                 Color fc = FogSimulationFeature.Instance.settings.fogColor;
+                fc /= Mathf.Max(fc.maxColorComponent, 1f);
                 fillCol = new Color(fc.r, fc.g, fc.b, Mathf.Clamp01(0.18f + baseDensity * 0.14f) * (selected ? 1.25f : 0.9f));
             }
             else
@@ -554,128 +625,15 @@ namespace FogSimulation
             }
         }
 
-        private int ComputePolyHash()
-        {
-            if (polygonPoints == null) return 0;
-            int hash = polygonPoints.Count;
-            for (int i = 0; i < polygonPoints.Count; i++)
-            {
-                hash = hash * 31 + polygonPoints[i].x.GetHashCode();
-                hash = hash * 31 + polygonPoints[i].y.GetHashCode();
-            }
-            return hash;
-        }
-
         private void EnsurePreviewMesh()
         {
-            int polyHash = shape == FogZoneShape.Polygon ? ComputePolyHash() : 0;
-            bool dirty = _previewMesh == null
-                || _lastMeshShape != shape
-                || !Mathf.Approximately(_lastMeshRadius, radius)
-                || !Mathf.Approximately(_lastMeshWidth, width)
-                || !Mathf.Approximately(_lastMeshDepth, depth)
-                || !Mathf.Approximately(_lastMeshMinH, minHeight)
-                || !Mathf.Approximately(_lastMeshMaxH, maxHeight)
-                || _lastPolyHash != polyHash;
+            int hash = ComputeShapeHash();
+            if (_previewMesh != null && _previewHash == hash) return;
 
-            if (!dirty) return;
-
-            if (_previewMesh != null)
-                DestroyImmediate(_previewMesh);
-
-            _lastMeshShape = shape;
-            _lastMeshRadius = radius;
-            _lastMeshWidth = width;
-            _lastMeshDepth = depth;
-            _lastMeshMinH = minHeight;
-            _lastMeshMaxH = maxHeight;
-            _lastPolyHash = polyHash;
-
-            if (shape == FogZoneShape.Cylinder)
-                _previewMesh = BuildCylinderVolumeMesh();
-            else if (shape == FogZoneShape.Box || shape == FogZoneShape.Rectangle)
-                _previewMesh = BuildBoxVolumeMesh();
-            else
-                _previewMesh = BuildPolygonVolumeMesh();
-
-            _previewMesh.hideFlags = HideFlags.HideAndDontSave;
-        }
-
-        private Mesh BuildCylinderVolumeMesh()
-        {
-            const int seg = 32;
-            float r = Mathf.Max(radius, 0.5f);
-            float yMin = minHeight;
-            float yMax = Mathf.Max(maxHeight, minHeight + 0.1f);
-
-            Vector3[] verts = new Vector3[seg * 2 + 2];
-            verts[0] = new Vector3(0f, yMin, 0f);
-            verts[1] = new Vector3(0f, yMax, 0f);
-            for (int i = 0; i < seg; i++)
-            {
-                float a = i * (Mathf.PI * 2f / seg);
-                float cx = Mathf.Cos(a) * r;
-                float sz = Mathf.Sin(a) * r;
-                verts[2 + i] = new Vector3(cx, yMin, sz);
-                verts[2 + seg + i] = new Vector3(cx, yMax, sz);
-            }
-
-            List<int> tris = new List<int>(seg * 12);
-            for (int i = 0; i < seg; i++)
-            {
-                int next = (i + 1) % seg;
-                int b0 = 2 + i;
-                int b1 = 2 + next;
-                int t0 = 2 + seg + i;
-                int t1 = 2 + seg + next;
-
-                tris.Add(0); tris.Add(b0); tris.Add(b1);
-                tris.Add(1); tris.Add(t1); tris.Add(t0);
-                tris.Add(b0); tris.Add(t0); tris.Add(t1);
-                tris.Add(b0); tris.Add(t1); tris.Add(b1);
-            }
-
-            Mesh m = new Mesh { name = "FogZoneCylinderPreview" };
-            m.vertices = verts;
-            m.triangles = tris.ToArray();
-            m.RecalculateNormals();
-            return m;
-        }
-
-        private Mesh BuildBoxVolumeMesh()
-        {
-            float hw = Mathf.Max(width, 0.5f) * 0.5f;
-            float hd = Mathf.Max(depth, 0.5f) * 0.5f;
-            float yMin = minHeight;
-            float yMax = Mathf.Max(maxHeight, minHeight + 0.1f);
-
-            Vector3[] verts =
-            {
-                new Vector3(-hw, yMin, -hd),
-                new Vector3(hw, yMin, -hd),
-                new Vector3(hw, yMin, hd),
-                new Vector3(-hw, yMin, hd),
-                new Vector3(-hw, yMax, -hd),
-                new Vector3(hw, yMax, -hd),
-                new Vector3(hw, yMax, hd),
-                new Vector3(-hw, yMax, hd)
-            };
-
-            int[] tris =
-            {
-                0, 1, 2, 0, 2, 3,
-                4, 6, 5, 4, 7, 6,
-                0, 4, 5, 0, 5, 1,
-                1, 5, 6, 1, 6, 2,
-                2, 6, 7, 2, 7, 3,
-                3, 7, 4, 3, 4, 0
-            };
-
-            Mesh m = new Mesh { name = "FogZoneBoxPreview" };
-            m.vertices = verts;
-            m.triangles = tris;
-            m.RecalculateNormals();
-            return m;
+            FogZoneMesh.Release(_previewMesh);
+            GetLocalOutline(_outline);
+            _previewMesh = FogZoneMesh.BuildPrism(_outline, minHeight, minHeight + Height, "FogZonePreview");
+            _previewHash = hash;
         }
 #endif
         #endregion
