@@ -9,6 +9,12 @@ namespace FogSimulation
         Bell = 1
     }
 
+    public enum FogLightMode
+    {
+        Thin = 0,
+        Thicken = 1
+    }
+
     public enum FogPaintMode
     {
         Add = 0,
@@ -215,6 +221,24 @@ namespace FogSimulation
 
         public bool WallsActive => enableWalls && wallMapAsset != null;
         public bool WallClimbActive => WallsActive && enableWallClimb && wallClimbHeight > 0.01f;
+        #endregion
+
+        #region LightReaction
+        [Header("Light Reaction")]
+        public bool enableLightReaction = false;
+        public FogLightMode lightMode = FogLightMode.Thin;
+
+        [Range(0f, 1f)]
+        public float lightInfluence = 0.8f;
+
+        [Range(0f, 5f)]
+        public float lightThreshold = 0.2f;
+
+        [Range(0.05f, 10f)]
+        public float lightFull = 1.5f;
+
+        public bool lightUseDirectional = true;
+        public bool lightUseShadows = true;
         #endregion
 
         #region PlayerInteraction

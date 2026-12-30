@@ -42,20 +42,20 @@ float FogSplashDensity(float3 p, float y, float fogHeight, float2 range, float4 
 {
     shade = 0.5;
     float base = fogHeight * 0.5;
-    if (y < 0.0 || y > base + _WallClimbHeight) return 0.0;
+    if (y < 0.0 || y > base + _SplashHeight) return 0.0;
 
     float3 q = float3(p.x - state.b, p.y - _WallClimbTime * 0.9, p.z - state.a) * 1.2;
     float broad = FogSplashNoise(q);
-    float turn = broad * 6.2831853;
-    float3 curl = float3(cos(turn), sin(turn), sin(turn + 2.1));
+    float side = FogSplashNoise(q * 0.8 + float3(17.3, 5.1, 2.9));
+    float3 curl = float3(broad - 0.5, side - 0.5, 0.5 - side);
 
     float lean = saturate(y / max(base + state.x, 0.05));
-    float2 bent = p.xz - (state.ba * 0.3 + curl.xz * 0.28) * lean;
+    float2 bent = p.xz - (state.ba * 0.3 + curl.xz * 0.75) * lean;
     float4 plume = FogSplashState(bent, range);
     float rise = y / max(base + plume.x, 0.05);
     if (rise > 1.0 || plume.y < 0.01) return 0.0;
 
-    float detail = FogSplashNoise(q * 2.4 + curl * 0.55);
+    float detail = FogSplashNoise(q * 2.4 + curl * 0.9);
     float puff = broad * 0.55 + detail * 0.45;
     float foot = smoothstep(0.0, 0.25, rise + plume.y * 0.15);
     float shape = sqrt(1.0 - rise) * foot * smoothstep(0.0, 0.7, plume.y);

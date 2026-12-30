@@ -22,10 +22,11 @@ Shader "FogSimulation/FlatFogNS"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
+            #include "FogForces.hlsl"
 
             TEXTURE2D(_WallClimbTex);
             SAMPLER(sampler_WallClimbTex);
-            float _WallClimbHeight;
+            float _SplashHeight;
 
             TEXTURE2D(_DensityBuffer);
             SAMPLER(sampler_DensityBuffer);
@@ -163,6 +164,9 @@ Shader "FogSimulation/FlatFogNS"
                 density = lerp(density, 1.0, saturate(_RecoveryRate * (1.0 + idle * 1.0) * dt)) + 0.0005;
 
                 rim *= exp(-3.0 * dt);
+                float2 forced = FogApplyForceDensity(float2(density, rim), uv, worldRange, dt);
+                density = forced.x;
+                rim = forced.y;
 
                 if (abs(field.b) < 6.0 && field.a > -0.5)
                 {
@@ -175,7 +179,7 @@ Shader "FogSimulation/FlatFogNS"
                     density = lerp(density, min(density, 0.35), saturate(max(-speed, 0.0) * reach * 1.6 * _WallPileUp * dt));
                 }
 
-                if (_WallClimbHeight > 0.001)
+                if (_SplashHeight > 0.001)
                 {
                     float2 lifted = SAMPLE_TEXTURE2D_LOD(_WallClimbTex, sampler_WallClimbTex, saturate(baseUV), 0).rg;
                     float landing = lifted.y * saturate(lifted.x);
@@ -227,10 +231,11 @@ Shader "FogSimulation/FlatFogNS"
             float4 _ShapeFarRect;
             TEXTURE2D(_WallClimbTex);
             SAMPLER(sampler_WallClimbTex);
-            float _WallClimbHeight, _WallClimbWidth;
+            float _SplashHeight, _WallClimbWidth;
             TEXTURE2D(_SplashSkipTex);
             #include "FogWalls.hlsl"
             #include "FogSplash.hlsl"
+            #include "FogLight.hlsl"
 
             float _UseZones, _ZonesMinY, _ZonesMaxY, _ZoneViewDistance;
             float2 _ZoneFarMin, _ZoneFarMax;
@@ -315,11 +320,11 @@ Shader "FogSimulation/FlatFogNS"
                 bool zoned = _UseZones > 0.5;
                 bool relief = _UseRelief > 0.5;
                 float low = zoned ? _ZonesMinY : _FogFloor;
-                float high = (zoned ? _ZonesMaxY : _FogFloor + max(_FogHeight, 0.05)) + _WallClimbHeight;
+                float high = (zoned ? _ZonesMaxY : _FogFloor + max(_FogHeight, 0.05)) + _SplashHeight;
                 if (relief)
                 {
                     low = min(low + min(_ReliefRange.x, 0.0), _FixedZonesY.x);
-                    high = max(high + max(_ReliefRange.x + _ReliefRange.y, 0.0), _FixedZonesY.y + _WallClimbHeight);
+                    high = max(high + max(_ReliefRange.x + _ReliefRange.y, 0.0), _FixedZonesY.y + _SplashHeight);
                 }
 
                 float3 boxA = (float3(_FogWorldMin.x, low, _FogWorldMin.y) - origin) / dir;
@@ -376,9 +381,15 @@ Shader "FogSimulation/FlatFogNS"
                     }
                     if (warped) ground += FogReliefShift(p.xz);
 
+                    float top = fogHeight * 0.5 + state.x;
+                    float above = p.y - ground - top;
+                    float drop = max(abs(dir.y), 0.05);
+                    float thin = max(top * 0.1, 0.035) / drop;
+                    stepLen = min(stepLen, above > 0.0 ? max(above / drop, thin) : thin);
+
                     float shade;
                     float density = FogSplashDensity(p, p.y - ground, fogHeight, range, state, shade) * mask;
-                    density *= saturate((sceneDist - t) * 6.0);
+                    density *= saturate((sceneDist - t) * 6.0) * FogLightFactor((p.xz - _FogWorldMin) / range);
                     float stepAlpha = 1.0 - exp(-density * _FogDensityGlobal * 0.9 * stepLen);
                     light += through * stepAlpha * lerp(0.8, 1.08, shade);
                     through *= 1.0 - stepAlpha;
@@ -696,7 +707,7 @@ Shader "FogSimulation/FlatFogNS"
             float4 CompFrag(Varyings IN) : SV_Target
             {
                 float4 body = FogBody(IN);
-                if (_WallClimbHeight < 0.001) return body;
+                if (_SplashHeight < 0.001) return body;
 
                 bool halfRes = _IsHalfRes > 0.5;
                 int2 halfPixel = (int2)floor(IN.uv * _FogHalfSize.xy);
@@ -776,10 +787,32 @@ Shader "FogSimulation/FlatFogNS"
                 return OUT;
             }
 
+            float2 OpenVelocity(float2 uv, float2 center, float side)
+            {
+                float4 field = FogSampleField(uv);
+                float2 vel = SAMPLE_TEXTURE2D_LOD(_VelocityBuffer, sampler_VelocityBuffer, uv, 0).rg;
+                return field.a < -0.5 || FogCrossesWall(side, field.b) ? center : vel;
+            }
+
+            float2 GridRipple(float2 uv, float2 axis, float2 center, float side)
+            {
+                float2 near = OpenVelocity(uv + axis, center, side) + OpenVelocity(uv - axis, center, side);
+                float2 far = OpenVelocity(uv + axis * 2.0, center, side) + OpenVelocity(uv - axis * 2.0, center, side);
+                return (center * 6.0 - near * 4.0 + far) / 16.0;
+            }
+
             float2 ProjectFrag(Varyings IN) : SV_Target
             {
                 float2 uv = IN.uv;
                 float2 vel = SAMPLE_TEXTURE2D_LOD(_VelocityBuffer, sampler_VelocityBuffer, uv, 0).rg;
+                float side = FogSampleField(uv).b;
+                float nearWall = saturate(2.0 - abs(side));
+                [branch]
+                if (nearWall > 0.0)
+                {
+                    float2 ripple = GridRipple(uv, float2(_InvVelRes, 0.0), vel, side) + GridRipple(uv, float2(0.0, _InvVelRes), vel, side);
+                    vel -= ripple * 0.4 * nearWall;
+                }
                 float walls = SAMPLE_TEXTURE2D_LOD(_DivergenceTex, sampler_DivergenceTex, uv, 0).g;
                 float4 p = FogPressureNeighbours(uv, FogPressureTap(uv), walls);
                 vel -= float2(p.x - p.y, p.z - p.w) * 0.5;
@@ -802,10 +835,11 @@ Shader "FogSimulation/FlatFogNS"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
+            #include "FogForces.hlsl"
 
             TEXTURE2D(_WallClimbTex);
             SAMPLER(sampler_WallClimbTex);
-            float _WallClimbHeight;
+            float _SplashHeight;
 
             TEXTURE2D(_VelocityBuffer);
             SAMPLER(sampler_VelocityBuffer);
@@ -935,6 +969,8 @@ Shader "FogSimulation/FlatFogNS"
                     }
                 }
 
+                vel = FogApplyForces(vel, uv, worldRange, dt);
+
                 float ob = IsObstacle(uv);
                 vel = lerp(vel, float2(0, 0), ob);
 
@@ -957,7 +993,7 @@ Shader "FogSimulation/FlatFogNS"
                 }
                 vel += _VorticityStrength * 3.0 * vortForce * dt * obGate;
 
-                if (_WallClimbHeight > 0.001)
+                if (_SplashHeight > 0.001)
                 {
                     float2 lifted = LiftAt(baseUV);
                     float2 texel = 2.0 * _InvVelRes;
@@ -1050,6 +1086,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
+            #include "FogForces.hlsl"
 
             TEXTURE2D(_VelocityBuffer);
             SAMPLER(sampler_VelocityBuffer);
@@ -1152,6 +1189,7 @@ Shader "FogSimulation/FlatFogNS"
 
                 float idle = 1.0 - smoothstep(0.02, 0.35, _PlayerSpeed);
                 density = lerp(density, 1.0, saturate(_RecoveryRate * _UpperRecoveryMul * (1.0 + idle * 3.0) * dt)) + 0.0005;
+                density = FogApplyForceDensity(float2(density, 0.0), uv, max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001)), dt).x;
                 density = lerp(density, 1.0, StaticObstacle(uv));
                 return saturate(density);
             }
@@ -1406,6 +1444,7 @@ Shader "FogSimulation/FlatFogNS"
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "FogZoneField.hlsl"
+            #include "FogForces.hlsl"
 
             TEXTURE2D(_VelocityBuffer);
             SAMPLER(sampler_VelocityBuffer);
@@ -1501,7 +1540,8 @@ Shader "FogSimulation/FlatFogNS"
                 float div = 0.5 * (faces.x - faces.y + faces.z - faces.w);
                 div = field.a < -0.5 ? 0.0 : div;
                 float walls = dot(blocked, float4(1.0, 2.0, 4.0, 8.0));
-                return float2(div - DivSource(uv), walls);
+                float2 range = max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001));
+                return float2(div - DivSource(uv) - FogForceSource(uv, range, _InvVelRes), walls);
             }
             ENDHLSL
         }
@@ -1518,6 +1558,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
             #include "FogShape.hlsl"
+            #include "FogLight.hlsl"
 
             TEXTURE2D(_DensityBuffer);
             SAMPLER(sampler_DensityBuffer);
@@ -1603,7 +1644,9 @@ Shader "FogSimulation/FlatFogNS"
                 float solidGate = 1.0 - solid;
                 float2 low = FogColumn(lower, fill * solidGate, rim);
                 float2 high = FogColumn(upper, fillUpper * solidGate, rim);
-                return float4(low, high);
+                float lightFactor = FogLightFactor(uv);
+                float2 lightScale = float2(lerp(1.0, lightFactor, 0.5), lightFactor);
+                return float4(low * lightScale, high * lightScale);
             }
             ENDHLSL
         }
@@ -1620,6 +1663,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
             #include "FogWalls.hlsl"
+            #include "FogForces.hlsl"
             #define MAX_SPLATS 24
 
             TEXTURE2D(_VelocityBuffer);
@@ -1689,7 +1733,9 @@ Shader "FogSimulation/FlatFogNS"
                 float2 range = max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001));
                 float2 worldXZ = _FogWorldMin + uv * range;
                 float2 wall = FogSampleWall(worldXZ);
-                if (wall.x > FOG_SPLASH_LIMIT) return float4(0.0, 0.0, 0.0, 0.0);
+                float region;
+                float2 lifted = FogForceLift(worldXZ, _FogWorldMin, range, region);
+                if (wall.x > FOG_SPLASH_LIMIT && region <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
 
                 const float e = 0.35;
                 float2 slope = float2(
@@ -1718,6 +1764,10 @@ Shader "FogSimulation/FlatFogNS"
                 float4 around = (PreviousAt(backUV + float2(blur.x, 0.0)) + PreviousAt(backUV - float2(blur.x, 0.0))
                     + PreviousAt(backUV + float2(0.0, blur.y)) + PreviousAt(backUV - float2(0.0, blur.y))) * 0.25;
                 state = lerp(state, around, saturate(_WallClimbStep * 2.5));
+                float2 wide = 0.7 / range;
+                float2 smoothFlow = (PreviousAt(backUV + wide).ba + PreviousAt(backUV - wide).ba
+                    + PreviousAt(backUV + float2(wide.x, -wide.y)).ba + PreviousAt(backUV + float2(-wide.x, wide.y)).ba + around.ba * 2.0) / 6.0;
+                state.ba = lerp(state.ba, smoothFlow, 1.0 - exp(-_WallClimbStep * 12.0));
 
                 float band = FogWallBand();
                 float2 nearWall = VelocityAt(surface + away * band * 1.3, range);
@@ -1732,16 +1782,20 @@ Shader "FogSimulation/FlatFogNS"
                 target *= 0.75 + 0.5 * ValueNoise(worldXZ * 1.1 + float2(-_WallClimbTime * 0.5, _WallClimbTime * 0.35) + 7.3);
 
                 float dt = _WallClimbDelta;
-                float reach = min(saturate(target) * _WallClimbHeight, wall.y + 0.3);
+                float puffs = ValueNoise(worldXZ * 1.3 + float2(_WallClimbTime * 0.8, -_WallClimbTime * 0.55) + 3.1);
+                lifted.x *= 0.45 + 0.75 * puffs;
+                lifted.y *= saturate(0.5 + puffs);
+                float reach = max(min(saturate(target) * _WallClimbHeight, wall.y + 0.3), lifted.x);
                 float height = reach > state.x
-                    ? lerp(state.x, reach, 1.0 - exp(-dt * 7.0))
+                    ? lerp(state.x, reach, 1.0 - exp(-dt * (lifted.x >= reach ? 2.5 : 7.0)))
                     : state.x * exp(-dt * 0.6);
                 float amount = lerp(state.y * exp(-dt * 0.55), 1.0, saturate(target * 2.0) * (1.0 - exp(-dt * 12.0)));
+                amount = max(amount, lerp(state.y, lifted.y, 1.0 - exp(-dt * 3.0)));
                 float2 edge = min(uv, 1.0 - uv);
                 amount = min(amount, smoothstep(0.0, 0.05, min(edge.x, edge.y)));
-                amount = min(amount, 1.0 - smoothstep(FOG_SPLASH_LIMIT * 0.85, FOG_SPLASH_LIMIT, wall.x));
+                amount = min(amount, max(1.0 - smoothstep(FOG_SPLASH_LIMIT * 0.85, FOG_SPLASH_LIMIT, wall.x), region));
                 float thinning = smoothstep(0.6, 3.0, wall.x + (ValueNoise(worldXZ * 0.9 + _WallClimbTime * 0.3) - 0.5) * 1.6);
-                amount = max(amount * exp(-dt * thinning * 2.6) - 0.0004, 0.0);
+                amount = max(amount * exp(-dt * thinning * lerp(2.6, 0.9, region) * (1.0 - lifted.y)) - 0.0004, 0.0);
 
                 float2 carried = (state.ba + drift * _WallClimbStep) * exp(-_WallClimbStep * 0.8);
                 carried *= min(1.0, 1.5 / max(length(carried), 0.001));
@@ -1829,6 +1883,158 @@ Shader "FogSimulation/FlatFogNS"
                     }
                 }
                 return nearest / 255.0;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogLightBake"
+            ZWrite Off ZTest Always Cull Off
+            Blend One One
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment LightFrag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "FogZoneShapes.hlsl"
+            #include "FogRelief.hlsl"
+
+            TEXTURE2D(_ZoneMapTex);
+            TEXTURE2D(_FogLightCookie);
+            SAMPLER(sampler_FogLightCookie);
+            TEXTURECUBE(_FogLightCookieCube);
+            SAMPLER(sampler_FogLightCookieCube);
+            TEXTURE2D_FLOAT(_MainLightShadowmapTexture);
+            float4x4 _MainLightWorldToShadow[5];
+            float4 _CascadeShadowSplitSpheres0, _CascadeShadowSplitSpheres1, _CascadeShadowSplitSpheres2, _CascadeShadowSplitSpheres3;
+            float4 _CascadeShadowSplitSphereRadii, _MainLightShadowParams;
+            float4x4 _FogLightCookieMatrix;
+            float4 _FogLightPos, _FogLightDir, _FogLightCone, _FogLightCookieInfo;
+            float2 _BakeWorldMin, _BakeWorldMax;
+            float _FogFloor, _FogHeight, _UseZones;
+
+            struct Attributes { uint vertexID : SV_VertexID; };
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes IN)
+            {
+                Varyings OUT;
+                OUT.posCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                return OUT;
+            }
+
+            float ShadowTap(int2 texel, int2 last, float depth)
+            {
+                float stored = LOAD_TEXTURE2D_LOD(_MainLightShadowmapTexture, clamp(texel, 0, last), 0).r;
+                #if defined(UNITY_REVERSED_Z)
+                    return depth >= stored ? 1.0 : 0.0;
+                #else
+                    return depth <= stored ? 1.0 : 0.0;
+                #endif
+            }
+
+            float SunShadow(float3 worldPos)
+            {
+                int cascade = 0;
+                if (_FogLightCookieInfo.z > 1.5)
+                {
+                    float3 d0 = worldPos - _CascadeShadowSplitSpheres0.xyz;
+                    float3 d1 = worldPos - _CascadeShadowSplitSpheres1.xyz;
+                    float3 d2 = worldPos - _CascadeShadowSplitSpheres2.xyz;
+                    float3 d3 = worldPos - _CascadeShadowSplitSpheres3.xyz;
+                    float4 inside = float4(dot(d0, d0), dot(d1, d1), dot(d2, d2), dot(d3, d3)) < _CascadeShadowSplitSphereRadii ? 1.0 : 0.0;
+                    inside.yzw = saturate(inside.yzw - inside.xyz);
+                    cascade = (int)(4.5 - dot(inside, float4(4.0, 3.0, 2.0, 1.0)));
+                }
+
+                float3 coord = mul(_MainLightWorldToShadow[cascade], float4(worldPos, 1.0)).xyz;
+                if (coord.z <= 0.0 || coord.z >= 1.0) return 1.0;
+
+                float2 size;
+                _MainLightShadowmapTexture.GetDimensions(size.x, size.y);
+                int2 last = (int2)size - 1;
+                float2 texel = coord.xy * size - 0.5;
+                int2 cell = (int2)floor(texel);
+                float2 f = texel - (float2)cell;
+                float lit = 0.0;
+                [unroll]
+                for (int y = -1; y <= 2; y++)
+                {
+                    float wy = y < 0 ? 1.0 - f.y : (y > 1 ? f.y : 1.0);
+                    [unroll]
+                    for (int x = -1; x <= 2; x++)
+                    {
+                        float wx = x < 0 ? 1.0 - f.x : (x > 1 ? f.x : 1.0);
+                        lit += ShadowTap(cell + int2(x, y), last, coord.z) * wx * wy;
+                    }
+                }
+                lit /= 9.0;
+
+                float3 toCamera = worldPos - _WorldSpaceCameraPos;
+                float fade = saturate(dot(toCamera, toCamera) * _MainLightShadowParams.z + _MainLightShadowParams.w);
+                return lerp(1.0, lerp(lit, 1.0, fade), _MainLightShadowParams.x);
+            }
+
+            float CookieLevel(float4 cookie)
+            {
+                return _FogLightCookieInfo.y > 0.5 ? cookie.a : max(cookie.r, max(cookie.g, cookie.b));
+            }
+
+            float4 LightFrag(Varyings IN) : SV_Target
+            {
+                float2 worldXZ = lerp(_BakeWorldMin, _BakeWorldMax, IN.uv);
+                float ground = _FogFloor;
+                float height = max(_FogHeight, 0.05);
+                bool warped = _UseRelief > 0.5;
+                if (_UseZones > 0.5)
+                {
+                    float4 zone = LOAD_TEXTURE2D_LOD(_ZoneMapTex, clamp((int2)(IN.uv * 512.0), 0, 511), 0);
+                    int zoneIndex = clamp((int)(zone.b * 32.0 + 0.5) - 1, 0, FOG_MAX_ZONES - 1);
+                    if (zone.b < 0.001) return float4(0.0, 0.0, 0.0, 0.0);
+                    ground = _ZoneHeights[zoneIndex].x;
+                    height = max(_ZoneHeights[zoneIndex].y - ground, 0.05);
+                }
+                if (warped) ground += FogReliefShift(worldXZ);
+
+                float3 p = float3(worldXZ.x, ground + min(height * 0.4, 1.0), worldXZ.y);
+                float level = _FogLightDir.w;
+                float kind = _FogLightPos.w;
+                bool hasCookie = _FogLightCookieInfo.x > 0.5;
+
+                if (kind < 0.5)
+                {
+                    if (hasCookie)
+                    {
+                        float2 cookieUV = mul(_FogLightCookieMatrix, float4(p, 1.0)).xy * 0.5 + 0.5;
+                        level *= CookieLevel(SAMPLE_TEXTURE2D_LOD(_FogLightCookie, sampler_FogLightCookie, cookieUV, 0));
+                    }
+                    if (_FogLightCookieInfo.z > 0.5) level *= SunShadow(p);
+                    return float4(level, 0.0, 0.0, 0.0);
+                }
+
+                float3 toLight = _FogLightPos.xyz - p;
+                float distSq = max(dot(toLight, toLight), 0.01);
+                float window = saturate(1.0 - pow(distSq * _FogLightCone.x, 2.0));
+                level *= window * window / distSq;
+                float3 local = mul(_FogLightCookieMatrix, float4(p, 1.0)).xyz;
+
+                if (kind < 1.5)
+                {
+                    float angle = saturate((dot(-toLight * rsqrt(distSq), _FogLightDir.xyz) - _FogLightCone.y) * _FogLightCone.z);
+                    level *= angle * angle;
+                    if (hasCookie)
+                    {
+                        float w = mul(_FogLightCookieMatrix, float4(p, 1.0)).w;
+                        float2 cookieUV = saturate(local.xy / max(w, 0.001) * 0.5 + 0.5);
+                        level *= CookieLevel(SAMPLE_TEXTURE2D_LOD(_FogLightCookie, sampler_FogLightCookie, cookieUV, 0));
+                    }
+                }
+                else if (hasCookie)
+                {
+                    level *= CookieLevel(SAMPLE_TEXTURECUBE_LOD(_FogLightCookieCube, sampler_FogLightCookieCube, local, 0));
+                }
+                return float4(level, 0.0, 0.0, 0.0);
             }
             ENDHLSL
         }

@@ -15,6 +15,7 @@ namespace FogSimulation.Editor
         private bool _showZones = true;
         private bool _showPaint = false;
         private bool _showWalls = true;
+        private bool _showLight = true;
         private bool _showSimulation = true;
         private bool _showNoise = true;
         private bool _showWind = true;
@@ -97,6 +98,11 @@ namespace FogSimulation.Editor
             DrawSection("Walls & Collisions", ref _showWalls, () =>
             {
                 DrawWallsSection(feature, s);
+            }, feature);
+
+            DrawSection("Light Reaction", ref _showLight, () =>
+            {
+                DrawLightSection(s);
             }, feature);
 
             DrawSection("Paint Mask", ref _showPaint, () =>
@@ -483,6 +489,37 @@ namespace FogSimulation.Editor
             new GUIContent("Fine (0.12 m)"), new GUIContent("Normal (0.25 m)"), new GUIContent("Coarse (0.5 m)"), new GUIContent("Very Coarse (1 m)")
         };
         private static readonly float[] s_WallDetailValues = { 0.125f, 0.25f, 0.5f, 1f };
+
+        private static void DrawLightSection(FogSimulationSettings s)
+        {
+            s.enableLightReaction = EditorGUILayout.ToggleLeft(
+                new GUIContent("React to Light", "The amount of fog changes with the light it receives."),
+                s.enableLightReaction, EditorStyles.boldLabel);
+
+            if (!s.enableLightReaction)
+            {
+                EditorGUILayout.HelpBox("Off: light does not change the amount of fog.", MessageType.None);
+                return;
+            }
+
+            s.lightMode = (FogLightMode)EditorGUILayout.EnumPopup(
+                new GUIContent("Where There Is Light", "Thin clears the fog in bright areas. Thicken keeps it in bright areas and clears it in the dark."), s.lightMode);
+            s.lightInfluence = EditorGUILayout.Slider(
+                new GUIContent("Strength", "How much fog the light can remove. At 1 it removes all of it."), s.lightInfluence, 0f, 1f);
+            s.lightThreshold = EditorGUILayout.Slider(
+                new GUIContent("Starts At", "Light below this level does not change the fog."), s.lightThreshold, 0f, 5f);
+            s.lightFull = Mathf.Max(EditorGUILayout.Slider(
+                new GUIContent("Full Effect At", "Light level where the effect reaches its full strength."), s.lightFull, 0.05f, 10f), s.lightThreshold + 0.05f);
+
+            EditorGUILayout.Space(2f);
+            s.lightUseDirectional = EditorGUILayout.Toggle(
+                new GUIContent("Directional Lights", "Includes the sun. Turn it off so that only Point and Spot lights change the fog."), s.lightUseDirectional);
+            if (s.lightUseDirectional)
+                s.lightUseShadows = EditorGUILayout.Toggle(
+                    new GUIContent("Sun Shadows", "Fog in the shadow of an object is not affected by the sun."), s.lightUseShadows);
+
+            EditorGUILayout.HelpBox("Uses Directional, Point and Spot lights with their cookies, up to 12 at a time. Shadows only work for the main Directional light.", MessageType.Info);
+        }
 
         private static void DrawWallsSection(FogSimulationFeature feature, FogSimulationSettings s)
         {

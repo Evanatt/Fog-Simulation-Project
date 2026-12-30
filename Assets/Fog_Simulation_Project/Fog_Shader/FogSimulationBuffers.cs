@@ -132,6 +132,7 @@ namespace FogSimulation
         #region RenderTextureAllocation
         public void EnsureRenderTextures(int areaSize)
         {
+            EnsureLightMaps();
             int densRes = Mathf.Clamp(Mathf.RoundToInt(areaSize * Settings.texelsPerMeter), 128, MAX_FLUID_RES);
             int velRes = Mathf.Clamp(Settings.velocityResolution, 64, 256);
 
@@ -318,6 +319,7 @@ namespace FogSimulation
             _wallClimbBackHandle?.Release();
             _splashCellHandle?.Release();
             _splashSkipHandle?.Release();
+            ReleaseLightMaps();
 
             _densityHandleA = _densityHandleB = null;
             _velocityHandleA = _velocityHandleB = null;
