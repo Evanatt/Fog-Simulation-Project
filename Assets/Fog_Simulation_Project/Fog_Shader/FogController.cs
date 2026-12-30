@@ -1,11 +1,3 @@
-// =============================================================================
-// FogController.cs
-// Scene-level MonoBehaviour for the Fog Simulation system
-//
-// Drag onto any empty GameObject in the scene.
-// Only handles Player detection and landing collision splats — all visual and
-// simulation parameters are controlled directly from Window > Fog Simulation.
-// =============================================================================
 using UnityEngine;
 
 namespace FogSimulation
@@ -15,20 +7,23 @@ namespace FogSimulation
     [DisallowMultipleComponent]
     public class FogController : MonoBehaviour
     {
+        #region Inspector
         [Header("Player")]
-        [Tooltip("Leave empty – auto-finds object tagged 'Player'")]
         public Transform playerOverride;
 
         [Header("Collision Splat")]
-        [Tooltip("Minimum vertical impact speed to trigger a landing splat")]
         public float minImpactSpeed = 1.5f;
+        #endregion
 
+        #region StaticState
         public static Transform PlayerTransform { get; private set; }
 
-        private static bool    s_HasPendingSplat;
+        private static bool s_HasPendingSplat;
         private static Vector3 s_PendingSplatPos;
-        private static float   s_PendingSplatStrength;
+        private static float s_PendingSplatStrength;
+        #endregion
 
+        #region Lifecycle
         private void OnEnable()
         {
             ResolvePlayer();
@@ -60,13 +55,15 @@ namespace FogSimulation
                 listener.MinImpactSpeed = minImpactSpeed;
             }
         }
+        #endregion
 
+        #region PublicApi
         public static void TriggerSplat(Vector3 worldPos, float strength = 1f)
         {
             if (!s_HasPendingSplat || strength > s_PendingSplatStrength)
             {
-                s_HasPendingSplat      = true;
-                s_PendingSplatPos      = worldPos;
+                s_HasPendingSplat = true;
+                s_PendingSplatPos = worldPos;
                 s_PendingSplatStrength = Mathf.Clamp(strength, 0.1f, 3f);
             }
         }
@@ -75,8 +72,8 @@ namespace FogSimulation
         {
             if (s_HasPendingSplat)
             {
-                worldPos          = s_PendingSplatPos;
-                strength          = s_PendingSplatStrength;
+                worldPos = s_PendingSplatPos;
+                strength = s_PendingSplatStrength;
                 s_HasPendingSplat = false;
                 return true;
             }
@@ -91,6 +88,7 @@ namespace FogSimulation
             if (feature == null) return;
             feature.settings.enabled = value;
         }
+        #endregion
     }
 
     [DisallowMultipleComponent]

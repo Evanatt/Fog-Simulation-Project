@@ -7,30 +7,31 @@ namespace FogSimulation
     [DisallowMultipleComponent]
     public class FogCollider : MonoBehaviour
     {
+        #region Inspector
         [Header("Shape & Bounds")]
-        [Tooltip("If true and a Collider is attached, derives XZ radius and Y height bounds automatically from Collider.bounds")]
         public bool useColliderBounds = true;
-
-        [Tooltip("Radius of influence in world meters (used when Use Collider Bounds is OFF or no Collider exists)")]
         public float radiusMeters = 1.0f;
 
         [Range(0f, 3f)]
         public float strength = 1.0f;
 
         [Header("Behavior")]
-        [Tooltip("If true, this object blocks fog (solid obstacle). If false, it pushes/clears fog dynamically like the player.")]
         public bool solidObstacle = true;
-
-        [Tooltip("Only used when Solid Obstacle is OFF: if true, only pushes fog while moving.")]
         public bool gateByMotion = true;
+        #endregion
 
+        #region StaticRegistry
         public static readonly List<FogCollider> Active = new List<FogCollider>();
+        #endregion
 
+        #region Internal
         private Rigidbody _rb;
         private Collider _col;
         private Vector3 _prevPos;
         private bool _hasPrev;
+        #endregion
 
+        #region Lifecycle
         private void OnEnable()
         {
             if (!Active.Contains(this))
@@ -44,7 +45,9 @@ namespace FogSimulation
         {
             Active.Remove(this);
         }
+        #endregion
 
+        #region Queries
         public Vector3 WorldPos
         {
             get
@@ -84,7 +87,6 @@ namespace FogSimulation
                 if (_rb != null && !_rb.isKinematic)
                 {
                     Vector3 vel = _rb.linearVelocity;
-                    // Umbral: si la velocidad es muy baja, considerar quieto
                     if (vel.magnitude < 0.1f)
                         return Vector3.zero;
                     return vel;
@@ -96,12 +98,12 @@ namespace FogSimulation
                 _prevPos = transform.position;
                 _hasPrev = true;
 
-                // Umbral: si la velocidad es muy baja, considerar quieto
                 if (v.magnitude < 0.1f)
                     return Vector3.zero;
 
                 return v;
             }
         }
+        #endregion
     }
 }

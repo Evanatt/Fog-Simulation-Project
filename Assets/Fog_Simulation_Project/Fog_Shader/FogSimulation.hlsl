@@ -1,22 +1,5 @@
-// =============================================================================
-// FogSimulation.hlsl  –  Pure Math Library (no Unity texture macros)
-// Unity 6 / URP 17 (6000.0.x)
-//
-// This file contains ONLY math utilities: hash, noise, curl, geometry helpers.
-// All texture sampling is done directly in the shader passes (FogSimulation.shader)
-// where textures are already declared as globals, so TEXTURE2D_PARAM/ARGS are
-// References:
-//   Jos Stam, "Stable Fluids", SIGGRAPH 1999
-//   Jos Stam, "Real-Time Fluid Dynamics for Games", GDC 2003
-//   Robert Bridson et al., "Curl-Noise for Procedural Fluid Flow", SIGGRAPH 2007
-//   Ronald Fedkiw, Jos Stam, H.W. Jensen, "Visual Simulation of Smoke", 2001
-
 #ifndef FOG_SIMULATION_HLSL
 #define FOG_SIMULATION_HLSL
-
-// ----------------------------------------------------------------------------
-// Hash / Value Noise
-// ----------------------------------------------------------------------------
 
 float Hash12(float2 p)
 {
@@ -25,12 +8,11 @@ float Hash12(float2 p)
     return frac((p3.x + p3.y) * p3.z);
 }
 
-
 float ValueNoise(float2 uv)
 {
     float2 i = floor(uv);
     float2 f = frac(uv);
-    float2 u = f * f * (3.0 - 2.0 * f); 
+    float2 u = f * f * (3.0 - 2.0 * f);
 
     float a = Hash12(i + float2(0.0, 0.0));
     float b = Hash12(i + float2(1.0, 0.0));
@@ -39,7 +21,6 @@ float ValueNoise(float2 uv)
 
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
-
 
 float FBM(float2 uv)
 {
@@ -51,7 +32,6 @@ float FBM(float2 uv)
     return v;
 }
 
-// Fast 2-octave FBM for multi-sample raymarching
 float FBM2(float2 uv)
 {
     return 0.6667 * ValueNoise(uv) + 0.3333 * ValueNoise(uv * 2.15);
@@ -59,34 +39,33 @@ float FBM2(float2 uv)
 
 float2 CurlNoise2D(float2 uv, float eps)
 {
-    float n1 = FBM(uv + float2(0.0,  eps));
-    float n2 = FBM(uv - float2(0.0,  eps));
-    float n3 = FBM(uv + float2(eps,  0.0));
-    float n4 = FBM(uv - float2(eps,  0.0));
+    float n1 = FBM(uv + float2(0.0, eps));
+    float n2 = FBM(uv - float2(0.0, eps));
+    float n3 = FBM(uv + float2(eps, 0.0));
+    float n4 = FBM(uv - float2(eps, 0.0));
 
     float dPdy = (n1 - n2) / (2.0 * eps);
     float dPdx = (n3 - n4) / (2.0 * eps);
 
-    return float2(dPdy, -dPdx);  
+    return float2(dPdy, -dPdx);
 }
 
 float2 PlayerVelocityField(
     float2 fogUV,
     float2 playerUV,
-    float  playerSpeed,
-    float  displacementRadius,
-    float  displacementStrength)
+    float playerSpeed,
+    float displacementRadius,
+    float displacementStrength)
 {
     float2 toPlayer = playerUV - fogUV;
-    float  dist     = length(toPlayer) + 0.0001;
-    float  r        = max(displacementRadius, 0.001);
-    float  falloff  = saturate(1.0 - dist / r);
-    falloff *= falloff;                           
+    float dist = length(toPlayer) + 0.0001;
+    float r = max(displacementRadius, 0.001);
+    float falloff = saturate(1.0 - dist / r);
+    falloff *= falloff;
 
-    float2 dir = -normalize(toPlayer);           
+    float2 dir = -normalize(toPlayer);
     return dir * falloff * playerSpeed * displacementStrength;
 }
-
 
 float HeightFalloff(float worldY, float fogFloor, float fogHeight, float falloffSharpness)
 {
@@ -95,24 +74,23 @@ float HeightFalloff(float worldY, float fogFloor, float fogHeight, float falloff
 }
 
 float ProceduralDensity(float2 uv, float time, float2 windDir, float windSpeed,
-                        float noiseScale, float noiseScale2)
+    float noiseScale, float noiseScale2)
 {
-    float2 uv2  = uv * noiseScale  + windDir * windSpeed * time * 0.03;
-    float  fbm1 = FBM(uv2);
+    float2 uv2 = uv * noiseScale + windDir * windSpeed * time * 0.03;
+    float fbm1 = FBM(uv2);
 
-    float2 uv3  = uv * noiseScale2 + windDir * windSpeed * time * 0.07 + float2(1.3, 0.7);
-    float  fbm2 = FBM(uv3);
+    float2 uv3 = uv * noiseScale2 + windDir * windSpeed * time * 0.07 + float2(1.3, 0.7);
+    float fbm2 = FBM(uv3);
 
     return saturate(fbm1 * 0.6 + fbm2 * 0.4);
 }
 
 float ComputeFogAlpha(float baseDensity, float heightFalloffMask,
-float fogDensityGlobal, float fogContrast)
+    float fogDensityGlobal, float fogContrast)
 {
     float opticalDepth = baseDensity * heightFalloffMask * fogDensityGlobal * max(fogContrast, 0.01);
     return 1.0 - exp(-opticalDepth);
 }
-
 
 float4 CatmullRomWeights(float t)
 {
@@ -126,4 +104,4 @@ float4 CatmullRomWeights(float t)
     );
 }
 
-#endif 
+#endif
