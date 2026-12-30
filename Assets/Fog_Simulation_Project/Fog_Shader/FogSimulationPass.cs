@@ -89,6 +89,16 @@ namespace FogSimulation
         private static readonly int s_BakeWorldMin = Shader.PropertyToID("_BakeWorldMin");
         private static readonly int s_BakeWorldMax = Shader.PropertyToID("_BakeWorldMax");
 
+        private static readonly int s_WindScroll = Shader.PropertyToID("_WindScroll");
+        private static readonly int s_ZoneScroll = Shader.PropertyToID("_ZoneScroll");
+
+        private static readonly int s_UseRelief = Shader.PropertyToID("_UseRelief");
+        private static readonly int s_ReliefTex = Shader.PropertyToID("_ReliefTex");
+        private static readonly int s_ReliefRect = Shader.PropertyToID("_ReliefRect");
+        private static readonly int s_ReliefRange = Shader.PropertyToID("_ReliefRange");
+        private static readonly int s_ReliefTolerance = Shader.PropertyToID("_ReliefTolerance");
+        private static readonly int s_FixedZonesY = Shader.PropertyToID("_FixedZonesY");
+
         private static readonly int s_UsePaintMask = Shader.PropertyToID("_UsePaintMask");
         private static readonly int s_PaintWorldMin = Shader.PropertyToID("_PaintWorldMin");
         private static readonly int s_PaintWorldMax = Shader.PropertyToID("_PaintWorldMax");
@@ -128,7 +138,9 @@ namespace FogSimulation
         private static readonly int s_HeightFromDensity = Shader.PropertyToID("_HeightFromDensity");
         private static readonly int s_MaxFogStep = Shader.PropertyToID("_MaxFogStep");
         private static readonly int s_UseNoiseTex = Shader.PropertyToID("_UseNoiseTex");
-        private static readonly int s_HalfTexelSize = Shader.PropertyToID("_HalfTexelSize");
+        private static readonly int s_IsHalfRes = Shader.PropertyToID("_IsHalfRes");
+        private static readonly int s_FogFullSize = Shader.PropertyToID("_FogFullSize");
+        private static readonly int s_FogHalfSize = Shader.PropertyToID("_FogHalfSize");
         private static readonly int s_CameraDepthTexture = Shader.PropertyToID("_CameraDepthTexture");
         #endregion
 
@@ -186,8 +198,10 @@ namespace FogSimulation
         private class UpscalePassData
         {
             public Material material;
-            public Vector2 texelSize;
+            public Vector4 fullSize;
+            public Vector4 halfSize;
             public TextureHandle halfTex;
+            public TextureHandle depthTex;
         }
         #endregion
 
@@ -231,7 +245,6 @@ namespace FogSimulation
             Vector2 windDir = WindOverride.sqrMagnitude > 0.001f ? WindOverride.normalized : Settings.windDirection.normalized;
             _material.SetVector(s_WindDir, windDir);
             _material.SetVector(s_SimDeltaUV, _simDeltaUV);
-            _material.SetFloat(s_UseTerrainFog, Settings.useTerrainFog ? 1f : 0f);
             _material.SetFloat(s_FogFarDistance, Settings.fogFarDistance);
             _material.SetFloat(s_FogNearDistance, Settings.fogNearDistance);
             _material.SetFloat(s_WindowFadeContrast, Settings.windowFadeContrast);
@@ -242,6 +255,7 @@ namespace FogSimulation
             _material.SetFloat(s_ParallaxStrength, Settings.parallaxStrength);
             _material.SetFloat(s_DepthSoftness, Mathf.Max(Settings.depthSoftness, 0.01f));
             _material.SetFloat(s_SoftShadowStrength, Settings.enableSoftShadow ? Settings.softShadowStrength : 0f);
+            _material.SetFloat(s_IsHalfRes, Settings.halfResComposite ? 1f : 0f);
             _material.SetFloat(s_PremultiplyAlpha, Settings.halfResComposite ? 1f : 0f);
             _material.SetInt(s_FogSrcBlend, Settings.halfResComposite ? (int)BlendMode.One : (int)BlendMode.SrcAlpha);
             _material.SetInt(s_FogDstBlend, Settings.halfResComposite ? (int)BlendMode.Zero : (int)BlendMode.OneMinusSrcAlpha);
@@ -264,6 +278,8 @@ namespace FogSimulation
             _material.SetInt(s_DebugMode, Settings.debugMode);
 
             ApplyAreaMaskUniforms();
+            ApplyReliefUniforms();
+            AdvanceWindScroll();
             EnsureCurveLUT();
         }
         #endregion
@@ -492,6 +508,7 @@ namespace FogSimulation
             if (Settings.halfResComposite)
             {
                 var targetDesc = renderGraph.GetTextureDesc(resourcesData.activeColorTexture);
+                Vector4 fullSize = new Vector4(targetDesc.width, targetDesc.height, 1f / targetDesc.width, 1f / targetDesc.height);
                 targetDesc.width = Mathf.Max(targetDesc.width / 2, 1);
                 targetDesc.height = Mathf.Max(targetDesc.height / 2, 1);
                 targetDesc.colorFormat = GraphicsFormat.R16G16B16A16_SFloat;
@@ -501,8 +518,15 @@ namespace FogSimulation
                 targetDesc.filterMode = FilterMode.Bilinear;
                 targetDesc.wrapMode = TextureWrapMode.Clamp;
                 targetDesc.useMipMap = false;
+                targetDesc.msaaSamples = MSAASamples.None;
+                targetDesc.bindTextureMS = false;
+                Vector4 halfSize = new Vector4(targetDesc.width, targetDesc.height, 1f / targetDesc.width, 1f / targetDesc.height);
+                _material.SetVector(s_FogFullSize, fullSize);
+                _material.SetVector(s_FogHalfSize, halfSize);
 
                 TextureHandle halfTex = renderGraph.CreateTexture(targetDesc);
+                targetDesc.name = "_FogHalfResFilteredTex";
+                TextureHandle filteredTex = renderGraph.CreateTexture(targetDesc);
 
                 using (var b = renderGraph.AddRasterRenderPass<CompositePassData>("Fog Composite HalfRes", out var pdc, profilingSampler))
                 {
@@ -541,19 +565,48 @@ namespace FogSimulation
                     });
                 }
 
-                using (var b = renderGraph.AddRasterRenderPass<UpscalePassData>("Fog Upscale", out var pdu, profilingSampler))
+                using (var b = renderGraph.AddRasterRenderPass<UpscalePassData>("Fog HalfRes Filter", out var pdu, profilingSampler))
                 {
                     pdu.material = _material;
                     pdu.halfTex = halfTex;
-                    pdu.texelSize = new Vector2(1f / targetDesc.width, 1f / targetDesc.height);
+                    pdu.depthTex = resourcesData.cameraDepthTexture;
+                    pdu.fullSize = fullSize;
+                    pdu.halfSize = halfSize;
                     b.UseTexture(halfTex, AccessFlags.Read);
+                    if (resourcesData.cameraDepthTexture.IsValid())
+                        b.UseTexture(resourcesData.cameraDepthTexture, AccessFlags.Read);
+                    b.SetRenderAttachment(filteredTex, 0, AccessFlags.Write);
+
+                    b.SetRenderFunc(static (UpscalePassData d, RasterGraphContext rg) =>
+                    {
+                        s_SharedPropertyBlock.Clear();
+                        s_SharedPropertyBlock.SetTexture(s_FogHalfTex, d.halfTex);
+                        s_SharedPropertyBlock.SetTexture(s_CameraDepthTexture, d.depthTex);
+                        s_SharedPropertyBlock.SetVector(s_FogFullSize, d.fullSize);
+                        s_SharedPropertyBlock.SetVector(s_FogHalfSize, d.halfSize);
+                        rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 10, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
+                    });
+                }
+
+                using (var b = renderGraph.AddRasterRenderPass<UpscalePassData>("Fog Upscale", out var pdu, profilingSampler))
+                {
+                    pdu.material = _material;
+                    pdu.halfTex = filteredTex;
+                    pdu.depthTex = resourcesData.cameraDepthTexture;
+                    pdu.fullSize = fullSize;
+                    pdu.halfSize = halfSize;
+                    b.UseTexture(filteredTex, AccessFlags.Read);
+                    if (resourcesData.cameraDepthTexture.IsValid())
+                        b.UseTexture(resourcesData.cameraDepthTexture, AccessFlags.Read);
                     b.SetRenderAttachment(resourcesData.activeColorTexture, 0, AccessFlags.Write);
 
                     b.SetRenderFunc(static (UpscalePassData d, RasterGraphContext rg) =>
                     {
                         s_SharedPropertyBlock.Clear();
                         s_SharedPropertyBlock.SetTexture(s_FogHalfTex, d.halfTex);
-                        s_SharedPropertyBlock.SetVector(s_HalfTexelSize, d.texelSize);
+                        s_SharedPropertyBlock.SetTexture(s_CameraDepthTexture, d.depthTex);
+                        s_SharedPropertyBlock.SetVector(s_FogFullSize, d.fullSize);
+                        s_SharedPropertyBlock.SetVector(s_FogHalfSize, d.halfSize);
                         rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 5, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
                     });
                 }

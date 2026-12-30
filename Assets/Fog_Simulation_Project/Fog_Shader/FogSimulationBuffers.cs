@@ -197,7 +197,7 @@ namespace FogSimulation
 
             if (realloc)
             {
-                var pDesc = new RenderTextureDescriptor(res, res, GraphicsFormat.R16_SFloat, GraphicsFormat.None)
+                var pDesc = new RenderTextureDescriptor(res, res, GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.None)
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _paintSmoothHandle, pDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogPaintSmooth");
                 var initCmd = CommandBufferPool.Get("FogPaintSmoothInit");

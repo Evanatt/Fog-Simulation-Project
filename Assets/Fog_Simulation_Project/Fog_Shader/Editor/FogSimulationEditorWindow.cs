@@ -133,7 +133,6 @@ namespace FogSimulation.Editor
 
             DrawSection("Height Fog", ref _showHeight, () =>
             {
-                s.useTerrainFog = EditorGUILayout.Toggle("Follow Terrain", s.useTerrainFog);
                 s.fogNearDistance = EditorGUILayout.FloatField("Near Fade (m)", s.fogNearDistance);
                 s.fogFarDistance = EditorGUILayout.FloatField("Far Cutoff (m)", s.fogFarDistance);
                 s.fogFloorY = EditorGUILayout.FloatField("Floor Y (world)", s.fogFloorY);
@@ -370,6 +369,8 @@ namespace FogSimulation.Editor
                 if (paintToggle) s.enablePaintMask = true;
             }
 
+            DrawFollowTerrain(feature, s);
+
             s.paintTargetTag = EditorGUILayout.TextField("Paint Target Tag", s.paintTargetTag);
             if (!string.IsNullOrWhiteSpace(s.paintTargetTag) && !FogPaintTool.TagExists(s.paintTargetTag))
             {
@@ -390,6 +391,11 @@ namespace FogSimulation.Editor
             FogPaintTool.BrushSizeMeters = EditorGUILayout.Slider("Brush Size (m)", FogPaintTool.BrushSizeMeters, 0.5f, 40f);
             FogPaintTool.BrushOpacity = EditorGUILayout.Slider("Brush Opacity", FogPaintTool.BrushOpacity, 0.05f, 1f);
             FogPaintTool.BrushHardness = EditorGUILayout.Slider("Brush Hardness", FogPaintTool.BrushHardness, 0f, 0.99f);
+            if (FogPaintTool.Mode == FogPaintMode.Density)
+            {
+                FogPaintTool.BrushDensity = EditorGUILayout.Slider("Density Multiplier", FogPaintTool.BrushDensity, 0f, FogPaintTool.MaxDensity);
+                EditorGUILayout.HelpBox("1 is the normal density. Above 1 thickens the fog under the brush, below 1 thins it.", MessageType.Info);
+            }
 
             if (FogPaintTool.Mode == FogPaintMode.Add && FogPaintTool.IsMaskFull(s.paintMaskAsset))
             {
@@ -429,9 +435,13 @@ namespace FogSimulation.Editor
                 {
                     FogPaintTool.FitPaintBoundsToTargets(s);
                     EditorUtility.SetDirty(feature);
+                    EditorApplication.delayCall += () => FogReliefBaker.BakeIfNeeded(feature);
                 }
                 if (GUILayout.Button("Fit to Zones") && FogPaintTool.FitPaintBoundsToZones(s))
+                {
                     EditorUtility.SetDirty(feature);
+                    EditorApplication.delayCall += () => FogReliefBaker.BakeIfNeeded(feature);
+                }
                 if (GUILayout.Button("Fill 1"))
                     FogPaintTool.FillPaintMask(s.paintMaskAsset, 1f);
                 if (GUILayout.Button("Clear 0"))
@@ -454,6 +464,25 @@ namespace FogSimulation.Editor
                 Texture preview = feature.PaintMaskPreviewTexture != null ? feature.PaintMaskPreviewTexture : s.paintMaskAsset;
                 DrawSmallPreview("Paint Mask Preview", preview);
             }
+        }
+
+        private static void DrawFollowTerrain(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            bool follow = EditorGUILayout.Toggle(new GUIContent("Follow Terrain", "Warps the fog so it rests on the relief of the painted ground."), s.useTerrainFog);
+            if (follow != s.useTerrainFog)
+                FogPaintTool.SetFollowTerrain(feature, follow);
+            if (!s.useTerrainFog || s.paintMaskAsset == null) return;
+
+            bool current = FogReliefBaker.IsCurrent(s);
+            if (!current)
+                EditorGUILayout.HelpBox("The relief does not match this paint area yet. Bake it to warp the fog over the ground.", MessageType.Warning);
+            else if (s.reliefMaxY - s.reliefMinY < 0.01f)
+                EditorGUILayout.HelpBox($"No relief was found on objects tagged \"{s.paintTargetTag}\".", MessageType.Warning);
+            else
+                EditorGUILayout.LabelField($"Relief: {s.reliefMinY:F1} m to {s.reliefMaxY:F1} m", EditorStyles.miniLabel);
+
+            if (GUILayout.Button(current ? "Rebake Relief" : "Bake Relief"))
+                EditorApplication.delayCall += () => FogReliefBaker.Bake(feature);
         }
 
         private static void DrawSmallPreview(string label, Texture tex)

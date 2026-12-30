@@ -157,13 +157,25 @@ namespace FogSimulation.Editor
                     s_Colors[i] = new Color32(0, 0, 0, 0);
                     continue;
                 }
-                byte value = SampleMask(pixels, resolution, u, v);
-                s_Colors[i] = new Color32((byte)(255 - value), (byte)(70 + value * 0.6f), (byte)(60 + value * 0.76f), 95);
+                Vector2 value = SampleMask(pixels, resolution, u, v);
+                s_Colors[i] = OverlayColor(value.x, value.y);
             }
             _mesh.colors32 = s_Colors;
         }
 
-        private static byte SampleMask(Color32[] pixels, int resolution, float u, float v)
+        private static Color OverlayColor(float mask, float density)
+        {
+            var empty = new Color(1f, 0.27f, 0.24f);
+            var neutral = new Color(0f, 0.87f, 1f);
+            Color fog = density < 1f
+                ? Color.Lerp(new Color(1f, 0.85f, 0.2f), neutral, density)
+                : Color.Lerp(neutral, new Color(0.62f, 0.12f, 1f), (density - 1f) / (FogPaintTool.MaxDensity - 1f));
+            Color color = Color.Lerp(empty, fog, mask);
+            color.a = 0.37f;
+            return color;
+        }
+
+        private static Vector2 SampleMask(Color32[] pixels, int resolution, float u, float v)
         {
             float px = Mathf.Clamp(u * resolution - 0.5f, 0f, resolution - 1f);
             float py = Mathf.Clamp(v * resolution - 0.5f, 0f, resolution - 1f);
@@ -171,9 +183,14 @@ namespace FogSimulation.Editor
             int y0 = (int)py;
             int x1 = Mathf.Min(x0 + 1, resolution - 1);
             int y1 = Mathf.Min(y0 + 1, resolution - 1);
-            float bottom = Mathf.Lerp(pixels[y0 * resolution + x0].r, pixels[y0 * resolution + x1].r, px - x0);
-            float top = Mathf.Lerp(pixels[y1 * resolution + x0].r, pixels[y1 * resolution + x1].r, px - x0);
-            return (byte)Mathf.Lerp(bottom, top, py - y0);
+            Vector2 bottom = Vector2.Lerp(Decode(pixels[y0 * resolution + x0]), Decode(pixels[y0 * resolution + x1]), px - x0);
+            Vector2 top = Vector2.Lerp(Decode(pixels[y1 * resolution + x0]), Decode(pixels[y1 * resolution + x1]), px - x0);
+            return Vector2.Lerp(bottom, top, py - y0);
+        }
+
+        private static Vector2 Decode(Color32 pixel)
+        {
+            return new Vector2(pixel.r / 255f, pixel.a / (float)FogPaintTool.NeutralDensity);
         }
         #endregion
     }

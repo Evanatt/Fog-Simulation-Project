@@ -66,6 +66,8 @@ namespace FogSimulation.Editor
                 windSpeed = EditorGUILayout.Slider("Wind Speed", zone.customWindSpeed, 0f, 5f);
             }
 
+            bool followRelief = EditorGUILayout.Toggle(new GUIContent("Follow Relief", "Uses the ground height as this zone's base while Follow Terrain is on in Paint Mask."), zone.followRelief);
+
             bool useBounds = EditorGUILayout.Toggle("Use Bounds as Collider", zone.useBoundsAsCollider);
             float falloff = zone.boundaryFalloffMeters;
             if (zone.useBoundsAsCollider)
@@ -88,6 +90,7 @@ namespace FogSimulation.Editor
             zone.windMode = windMode;
             zone.customWindDirection = windDirection;
             zone.customWindSpeed = windSpeed;
+            zone.followRelief = followRelief;
             zone.useBoundsAsCollider = useBounds;
             zone.boundaryFalloffMeters = falloff;
             zone.gizmoColor = gizmoColor;

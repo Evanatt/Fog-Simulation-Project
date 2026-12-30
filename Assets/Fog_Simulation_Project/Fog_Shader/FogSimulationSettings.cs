@@ -13,7 +13,8 @@ namespace FogSimulation
     {
         Add = 0,
         Erase = 1,
-        Smooth = 2
+        Smooth = 2,
+        Density = 3
     }
 
     [Serializable]
@@ -95,9 +96,6 @@ namespace FogSimulation
 
         [Range(0.5f, 8f)]
         public float fogHeightFalloff = 1.8f;
-
-        [Header("Height Fog Mode")]
-        public bool useTerrainFog = true;
         #endregion
 
         #region WorldCoverage
@@ -139,6 +137,25 @@ namespace FogSimulation
 
         [Range(0.5f, 4f)]
         public float paintSmoothRadius = 1.5f;
+
+        public bool useTerrainFog = true;
+
+        [HideInInspector]
+        public Texture2D reliefMapAsset;
+
+        [HideInInspector]
+        public Vector2 reliefWorldMin;
+
+        [HideInInspector]
+        public Vector2 reliefWorldMax;
+
+        [HideInInspector]
+        public float reliefMinY;
+
+        [HideInInspector]
+        public float reliefMaxY;
+
+        public bool ReliefActive => enablePaintMask && useTerrainFog && paintMaskAsset != null && reliefMapAsset != null;
         #endregion
 
         #region PlayerInteraction

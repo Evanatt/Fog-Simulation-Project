@@ -2,6 +2,7 @@
 #pragma warning disable CS0618
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
@@ -14,6 +15,7 @@ namespace FogSimulation
         private const int MAX_OBSTACLES = 24;
         private const int MAX_ZONES = 32;
         private const int MAX_ZONE_SEGMENTS = 256;
+        private const float NoFixedZone = 1e9f;
 
         private struct ColliderCandidate
         {
@@ -38,6 +40,7 @@ namespace FogSimulation
         private readonly Vector4[] _zoneExtent = new Vector4[MAX_ZONES];
         private readonly Vector4[] _zoneHeights = new Vector4[MAX_ZONES];
         private readonly Vector4[] _zoneWind = new Vector4[MAX_ZONES];
+        private readonly Vector4[] _zoneScroll = new Vector4[MAX_ZONES];
         private readonly Vector4[] _zoneBoundsMin = new Vector4[MAX_ZONES];
         private readonly Vector4[] _zoneBoundsMax = new Vector4[MAX_ZONES];
         private readonly Vector4[] _zoneSegments = new Vector4[MAX_ZONE_SEGMENTS];
@@ -78,6 +81,10 @@ namespace FogSimulation
         private int _activeZoneCount;
         private float _zonesMaxY;
         private float _zonesMinY;
+        private float _fixedZonesMinY = NoFixedZone;
+        private float _fixedZonesMaxY = -NoFixedZone;
+        private Vector2 _windScroll;
+        private float _lastWindTime = -1f;
         private Vector4 _zoneFarMin;
         private Vector4 _zoneFarMax = new Vector4(1f, 1f, 0f, 0f);
 
@@ -274,7 +281,7 @@ namespace FogSimulation
                         _lastAirMoveVelUV = Vector2.Lerp(_lastAirMoveVelUV, _playerVelUV, 0.5f);
                 }
 
-                float fogTop = _zonesMaxY;
+                GetFogHeightRange(current, out _, out float fogTop);
                 WorldToFogUV(current, out Vector2 playerUV);
                 LastPlayerUV = playerUV;
 
@@ -370,9 +377,10 @@ namespace FogSimulation
             {
                 FogCollider col = FogCollider.Active[i];
                 if (col == null || !col.isActiveAndEnabled) continue;
-                if (!col.OverlapsFogHeight(_zonesMinY, _zonesMaxY)) continue;
-
                 Vector3 cPos = col.WorldPos;
+                GetFogHeightRange(cPos, out float fogMinY, out float fogMaxY);
+                if (!col.OverlapsFogHeight(fogMinY, fogMaxY)) continue;
+
                 float rMeters = col.GetRadiusMeters();
 
                 float u = (cPos.x - _activeWorldMin.x) / areaSize.x;
@@ -444,6 +452,8 @@ namespace FogSimulation
             _activeZoneCount = 0;
             _zonesMinY = Settings.fogFloorY;
             _zonesMaxY = Settings.fogFloorY + Mathf.Max(Settings.fogHeight, 0.05f);
+            _fixedZonesMinY = NoFixedZone;
+            _fixedZonesMaxY = -NoFixedZone;
             if (!Settings.useZones) return;
 
             for (int i = 0; i < FogZone.Active.Count; i++)
@@ -468,6 +478,12 @@ namespace FogSimulation
             Vector2 globalDir = ResolveGlobalWind(out float globalSpeed);
             for (int i = 0; i < _activeZoneCount; i++)
                 WriteZone(i, globalDir, globalSpeed, ref segmentCount);
+
+            if (_zonesMinY > _zonesMaxY)
+            {
+                _zonesMinY = _fixedZonesMinY;
+                _zonesMaxY = _fixedZonesMaxY;
+            }
         }
 
         private void WriteZone(int index, Vector2 globalDir, float globalSpeed, ref int segmentCount)
@@ -514,13 +530,34 @@ namespace FogSimulation
 
             _zoneShape[index] = new Vector4(center.x, center.y, cos, sin);
             _zoneExtent[index] = extent;
-            _zoneHeights[index] = new Vector4(zone.WorldMinY, zone.WorldMaxY, zone.baseDensity, wall);
-            _zoneWind[index] = new Vector4(windDir.x, windDir.y, windSpeed, 0f);
-            _zoneBoundsMin[index] = bounds.min;
-            _zoneBoundsMax[index] = bounds.max;
+            bool warped = Settings.ReliefActive && zone.followRelief;
+            float minY = warped ? Settings.fogFloorY + zone.minHeight : zone.WorldMinY;
+            float maxY = warped ? minY + zone.Height : zone.WorldMaxY;
 
-            if (zone.WorldMinY < _zonesMinY) _zonesMinY = zone.WorldMinY;
-            if (zone.WorldMaxY > _zonesMaxY) _zonesMaxY = zone.WorldMaxY;
+            _zoneHeights[index] = new Vector4(minY, maxY, zone.baseDensity, wall);
+            _zoneWind[index] = new Vector4(windDir.x, windDir.y, windSpeed, 0f);
+
+            Vector4 boundsMin = bounds.min;
+            Vector4 boundsMax = bounds.max;
+            if (warped)
+            {
+                boundsMin.y = minY + Mathf.Min(Settings.reliefMinY - Settings.fogFloorY, 0f) - ReliefTolerance;
+                boundsMax.y = maxY + Mathf.Max(Settings.reliefMaxY - Settings.fogFloorY, 0f);
+                boundsMin.w = 1f;
+            }
+            _zoneBoundsMin[index] = boundsMin;
+            _zoneBoundsMax[index] = boundsMax;
+
+            if (warped || !Settings.ReliefActive)
+            {
+                _zonesMinY = Mathf.Min(_zonesMinY, minY);
+                _zonesMaxY = Mathf.Max(_zonesMaxY, maxY);
+            }
+            else
+            {
+                _fixedZonesMinY = Mathf.Min(_fixedZonesMinY, minY);
+                _fixedZonesMaxY = Mathf.Max(_fixedZonesMaxY, maxY);
+            }
         }
 
         private void UpdateZoneFarWindow(Camera cam)
@@ -560,6 +597,85 @@ namespace FogSimulation
         {
             speed = Settings.windSpeed * WindSpeedMultiplier;
             return WindOverride.sqrMagnitude > 0.001f ? WindOverride.normalized : Settings.windDirection.normalized;
+        }
+        #endregion
+
+        #region WindScroll
+        private void AdvanceWindScroll()
+        {
+            float now = Application.isPlaying ? Time.time : Time.realtimeSinceStartup;
+            float dt = _lastWindTime < 0f ? 0f : Mathf.Clamp(now - _lastWindTime, 0f, 0.1f);
+            _lastWindTime = now;
+
+            float metersPerUnit = 1.6f / (Mathf.Max(Settings.noiseTiling, 0.1f) * (1f + Settings.noiseScale * 0.5f)) * dt;
+            Vector2 globalDir = ResolveGlobalWind(out float globalSpeed);
+            _windScroll += globalDir * (globalSpeed * metersPerUnit);
+
+            for (int i = 0; i < _activeZoneCount; i++)
+            {
+                FogZone zone = _zoneCandidates[i].zone;
+                if (zone == null) continue;
+                zone.WindScroll = zone.windMode == FogZoneWindMode.Global
+                    ? _windScroll
+                    : zone.WindScroll + zone.GetResolvedWind(globalDir, globalSpeed) * metersPerUnit;
+                _zoneScroll[i] = zone.WindScroll;
+            }
+
+            _material.SetVector(s_WindScroll, _windScroll);
+            _material.SetVectorArray(s_ZoneScroll, _zoneScroll);
+        }
+        #endregion
+
+        #region Relief
+        private float ReliefTolerance
+        {
+            get
+            {
+                if (!Settings.ReliefActive) return 0f;
+                float texel = (Settings.reliefWorldMax.x - Settings.reliefWorldMin.x) / Mathf.Max(Settings.reliefMapAsset.width, 1);
+                return Mathf.Clamp(texel, 0.25f, 2f);
+            }
+        }
+
+        private float ReliefShiftAt(float x, float z)
+        {
+            if (!Settings.ReliefActive || !Settings.reliefMapAsset.isReadable) return 0f;
+
+            Vector2 size = Vector2.Max(Settings.reliefWorldMax - Settings.reliefWorldMin, new Vector2(1f, 1f));
+            float u = (x - Settings.reliefWorldMin.x) / size.x;
+            float v = (z - Settings.reliefWorldMin.y) / size.y;
+            if (u <= 0f || u >= 1f || v <= 0f || v >= 1f) return 0f;
+
+            NativeArray<ushort> data = Settings.reliefMapAsset.GetPixelData<ushort>(0);
+            int width = Settings.reliefMapAsset.width;
+            int height = Settings.reliefMapAsset.height;
+            int px = Mathf.Min((int)(u * width), width - 1);
+            int py = Mathf.Min((int)(v * height), height - 1);
+            int index = (py * width + px) * 2;
+            if (index + 1 >= data.Length || data[index + 1] < 32768) return 0f;
+            return Mathf.Lerp(Settings.reliefMinY, Settings.reliefMaxY, data[index] / 65535f) - Settings.fogFloorY;
+        }
+
+        private void GetFogHeightRange(Vector3 position, out float minY, out float maxY)
+        {
+            float shift = ReliefShiftAt(position.x, position.z);
+            minY = Mathf.Min(_zonesMinY + shift, _fixedZonesMinY);
+            maxY = Mathf.Max(_zonesMaxY + shift, _fixedZonesMaxY);
+        }
+
+        private void ApplyReliefUniforms()
+        {
+            bool active = Settings.ReliefActive;
+            _material.SetFloat(s_UseRelief, active ? 1f : 0f);
+            _material.SetFloat(s_UseTerrainFog, Settings.useTerrainFog && !active ? 1f : 0f);
+            _material.SetTexture(s_ReliefTex, active ? Settings.reliefMapAsset : Texture2D.blackTexture);
+            _material.SetVector(s_FixedZonesY, new Vector4(_fixedZonesMinY, _fixedZonesMaxY, 0f, 0f));
+            if (!active) return;
+
+            Vector2 size = Vector2.Max(Settings.reliefWorldMax - Settings.reliefWorldMin, new Vector2(1f, 1f));
+            _material.SetVector(s_ReliefRect, new Vector4(Settings.reliefWorldMin.x, Settings.reliefWorldMin.y, 1f / size.x, 1f / size.y));
+            _material.SetVector(s_ReliefRange, new Vector4(Settings.reliefMinY - Settings.fogFloorY, Settings.reliefMaxY - Settings.reliefMinY, 0f, 0f));
+            _material.SetFloat(s_ReliefTolerance, ReliefTolerance);
         }
         #endregion
 

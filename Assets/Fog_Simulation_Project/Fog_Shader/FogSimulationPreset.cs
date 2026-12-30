@@ -20,6 +20,12 @@ namespace FogSimulation
             int paintResolution = target.paintResolution;
             Vector2 paintMin = target.paintWorldMin;
             Vector2 paintMax = target.paintWorldMax;
+            bool useTerrainFog = target.useTerrainFog;
+            Texture2D reliefMap = target.reliefMapAsset;
+            Vector2 reliefMin = target.reliefWorldMin;
+            Vector2 reliefMax = target.reliefWorldMax;
+            float reliefMinY = target.reliefMinY;
+            float reliefMaxY = target.reliefMaxY;
 
             CopySettings(settings, target);
 
@@ -30,6 +36,12 @@ namespace FogSimulation
             target.paintResolution = paintResolution;
             target.paintWorldMin = paintMin;
             target.paintWorldMax = paintMax;
+            target.useTerrainFog = useTerrainFog;
+            target.reliefMapAsset = reliefMap;
+            target.reliefWorldMin = reliefMin;
+            target.reliefWorldMax = reliefMax;
+            target.reliefMinY = reliefMinY;
+            target.reliefMaxY = reliefMaxY;
         }
 
         public void CaptureFrom(FogSimulationSettings source)
@@ -44,6 +56,7 @@ namespace FogSimulation
             JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(src), dst);
             dst.noiseTexture = src.noiseTexture;
             dst.paintMaskAsset = src.paintMaskAsset;
+            dst.reliefMapAsset = src.reliefMapAsset;
             if (src.fogDensityCurve != null)
                 dst.fogDensityCurve = new AnimationCurve(src.fogDensityCurve.keys);
         }

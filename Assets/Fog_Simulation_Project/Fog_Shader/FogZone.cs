@@ -68,6 +68,9 @@ namespace FogSimulation
         [Range(0f, 5f)]
         public float customWindSpeed = 1f;
 
+        [Header("Relief")]
+        public bool followRelief = true;
+
         [Header("Bounds Collider")]
         public bool useBoundsAsCollider = false;
 
@@ -98,6 +101,7 @@ namespace FogSimulation
         public float WorldMinY => transform.position.y + minHeight;
         public float WorldMaxY => transform.position.y + Mathf.Max(maxHeight, minHeight + 0.1f);
         public float Height => Mathf.Max(maxHeight - minHeight, 0.1f);
+        public Vector2 WindScroll { get; set; }
         public Vector2 CenterXZ => new Vector2(transform.position.x, transform.position.z);
 
         public float Inradius

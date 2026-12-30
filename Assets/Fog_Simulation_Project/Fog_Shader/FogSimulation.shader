@@ -207,13 +207,13 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
             #include "FogZoneShapes.hlsl"
+            #include "FogRelief.hlsl"
+            #include "FogHalfRes.hlsl"
 
             TEXTURE2D(_DensityBuffer);
             SAMPLER(sampler_DensityBuffer);
             TEXTURE2D(_FogNoiseTex);
             SAMPLER(sampler_FogNoiseTex);
-            TEXTURE2D(_HeightMapTex);
-            SAMPLER(sampler_HeightMapTex);
             TEXTURE2D(_FogCurveTex);
             SAMPLER(sampler_FogCurveTex);
             TEXTURE2D(_DensityUpper);
@@ -231,9 +231,9 @@ Shader "FogSimulation/FlatFogNS"
             float _FogDensityGlobal, _FogContrast, _FogSoftEdge, _WakeRimStrength, _FogFloor, _FogHeight, _FogHeightFalloff;
             float _Time_Fog, _WindSpeed, _NoiseScale, _NoiseScale2, _NoiseTiling, _NoiseDistortion;
             float2 _WindDir;
-            float _UseHeightMap, _UseTerrainFog;
-            float2 _HeightMapWorldMin, _HeightMapWorldSize;
-            float _HeightMapMinOff, _HeightMapMaxOff;
+            float _UseTerrainFog;
+            float2 _WindScroll;
+            float4 _ZoneScroll[FOG_MAX_ZONES];
             float _WindowFadeContrast;
             float _FogFarDistance, _FogNearDistance;
             float _FogThreshold;
@@ -242,9 +242,10 @@ Shader "FogSimulation/FlatFogNS"
             float2 _ZoneFarMin, _ZoneFarMax;
             float4 _ZoneBoundsMin[FOG_MAX_ZONES];
             float4 _ZoneBoundsMax[FOG_MAX_ZONES];
-            #define FOG_RAY_SPANS 4
             float _UsePaintMask;
             float2 _PaintWorldMin, _PaintWorldMax;
+            #define FOG_PAINT_UNSET 0.97
+            #define FOG_PAINT_DENSITY_SCALE (255.0 / 80.0)
 
             int _VolumeSamples;
             float _UseDistanceLOD;
@@ -299,54 +300,31 @@ Shader "FogSimulation/FlatFogNS"
                 return SAMPLE_TEXTURE2D_LOD(_ZoneFarTex, sampler_ZoneFarTex, farUV, 0);
             }
 
-            void AddRaySpan(float enter, float leave, inout float spanStart[FOG_RAY_SPANS], inout float spanEnd[FOG_RAY_SPANS])
-            {
-                [unroll]
-                for (int k = 0; k < FOG_RAY_SPANS; k++)
-                {
-                    if (enter < spanStart[k])
-                    {
-                        float s = spanStart[k];
-                        float e = spanEnd[k];
-                        spanStart[k] = enter;
-                        spanEnd[k] = leave;
-                        enter = s;
-                        leave = e;
-                    }
-                }
-            }
-
-            float SampleWispy(float2 worldXZ, float2 windDir, float windSpeed, bool highDetail)
+            float SampleWispy(float2 worldXZ, float2 scroll, bool highDetail)
             {
                 float baseScale = _NoiseTiling * 0.025;
-                float t = _Time_Fog * windSpeed * 0.04;
+                float oct = 1.0 + _NoiseScale * 0.5;
 
                 if (_UseNoiseTex < 0.5)
                 {
-                    float2 uvF = worldXZ * baseScale + float2(t, 0);
+                    float2 uvF = (worldXZ - scroll * oct) * baseScale;
                     if (!highDetail) return saturate(FBM2(uvF * 0.5) * 0.6 + 0.2);
                     return saturate(FBM2(uvF) * 0.55 + 0.45);
                 }
 
-                float2 wq = worldXZ * baseScale * 0.5 + float2(t * 0.4, -t * 0.3);
+                float2 wq = (worldXZ - scroll * 0.94) * baseScale * 0.5;
                 float wx = SAMPLE_TEXTURE2D_LOD(_FogNoiseTex, sampler_FogNoiseTex, wq, 0).r - 0.5;
                 float wy = SAMPLE_TEXTURE2D_LOD(_FogNoiseTex, sampler_FogNoiseTex, wq + 0.37, 0).r - 0.5;
                 float2 warp = float2(wx, wy) * _CurlStrength * 0.15;
 
-                float oct = 1.0 + _NoiseScale * 0.5;
-                float2 w = normalize(windDir + float2(1e-5, 0));
-                float2 dirL = w;
-                float2 dirM = float2(-0.7071 * w.x + 0.7071 * w.y, -0.7071 * w.x - 0.7071 * w.y);
-                float2 dirS = float2(0.7071 * w.x - 0.7071 * w.y, 0.7071 * w.x + 0.7071 * w.y);
-
-                float2 uvLarge = worldXZ * baseScale + dirL * t + warp;
+                float2 uvLarge = (worldXZ - scroll * 1.12) * baseScale + warp;
                 float large = SAMPLE_TEXTURE2D_LOD(_FogNoiseTex, sampler_FogNoiseTex, uvLarge, 0).r;
                 if (!highDetail) return saturate(large * 0.75 + 0.15);
 
-                float2 uvMedium = worldXZ * (baseScale * oct) + dirM * t + warp * 0.8;
+                float2 uvMedium = (worldXZ - scroll) * (baseScale * oct) + warp * 0.8;
                 float medium = SAMPLE_TEXTURE2D_LOD(_FogNoiseTex, sampler_FogNoiseTex, uvMedium, 0).r;
 
-                float2 uvSmall = worldXZ * (baseScale * oct * oct) + dirS * t + warp * 1.2;
+                float2 uvSmall = (worldXZ - scroll * 0.9) * (baseScale * oct * oct) + warp * 1.2;
                 float small = SAMPLE_TEXTURE2D_LOD(_FogNoiseTex, sampler_FogNoiseTex, uvSmall, 0).r;
 
                 return saturate(large * 0.10 + medium * 0.60 + small * 0.30);
@@ -354,8 +332,10 @@ Shader "FogSimulation/FlatFogNS"
 
             float4 CompFrag(Varyings IN) : SV_Target
             {
-                float2 screenUV = IN.uv;
-                float rawDepth = SampleSceneDepth(screenUV);
+                bool halfRes = _IsHalfRes > 0.5;
+                int2 halfPixel = (int2)floor(IN.uv * _FogHalfSize.xy);
+                float2 screenUV = halfRes ? ((float2)(halfPixel * 2) + 0.5) * _FogFullSize.zw : IN.uv;
+                float rawDepth = halfRes ? LoadSceneDepth((uint2)(halfPixel * 2)) : SampleSceneDepth(screenUV);
                 if (!isfinite(rawDepth)) return float4(0, 0, 0, 0);
                 #if defined(UNITY_REVERSED_Z)
                     bool isSky = rawDepth <= 0.0001;
@@ -363,7 +343,9 @@ Shader "FogSimulation/FlatFogNS"
                     bool isSky = rawDepth >= 0.9999;
                 #endif
                 bool zoned = _UseZones > 0.5;
-                if (isSky && !zoned) return float4(0, 0, 0, 0);
+                bool relief = _UseRelief > 0.5;
+                bool spanned = zoned || relief;
+                if (isSky && !spanned) return float4(0, 0, 0, 0);
 
                 float3 worldPos = ComputeWorldSpacePosition(screenUV, rawDepth, UNITY_MATRIX_I_VP);
                 float3 rayOrigin = _WorldSpaceCameraPos;
@@ -371,12 +353,19 @@ Shader "FogSimulation/FlatFogNS"
                 float sceneDist = length(rayVec);
                 float3 rayDir = rayVec / max(sceneDist, 0.0001);
 
-                if (!zoned && _FogFarDistance > 0.0 && sceneDist > _FogFarDistance)
+                if (!spanned && _FogFarDistance > 0.0 && sceneDist > _FogFarDistance)
                     return float4(0, 0, 0, 0);
 
                 float baseFogTop = _FogFloor + max(_FogHeight, 0.05);
                 float fogBottom = zoned ? _ZonesMinY : _FogFloor;
                 float fogTop = zoned ? _ZonesMaxY : baseFogTop;
+                float shellMin = fogBottom;
+                float shellMax = fogTop;
+                if (relief)
+                {
+                    fogBottom = min(shellMin + min(_ReliefRange.x, 0.0) - _ReliefTolerance, _FixedZonesY.x);
+                    fogTop = max(shellMax + max(_ReliefRange.x + _ReliefRange.y, 0.0), _FixedZonesY.y);
+                }
                 float terrainY = clamp(worldPos.y, fogBottom, fogTop);
                 float terrainWeight = _UseTerrainFog;
                 if (zoned)
@@ -403,43 +392,8 @@ Shader "FogSimulation/FlatFogNS"
                     tSlabMin = inside ? 0.0 : 1.0;
                     tSlabMax = inside ? sceneDist : 0.0;
                 }
-                float tStart0 = max(tSlabMin, 0.0);
-                float tEnd0 = min(tSlabMax, sceneDist);
-                if (tEnd0 - tStart0 <= 0.0001) return float4(0, 0, 0, 0);
-
-                float heightOffset = 0.0;
-                float heightMaskMod = 1.0;
-                if (_UseHeightMap > 0.5)
-                {
-                    float3 probePos = rayOrigin + rayDir * lerp(tStart0, tEnd0, 0.35);
-                    float2 hmUV = (probePos.xz - _HeightMapWorldMin) / _HeightMapWorldSize;
-                    if (hmUV.x >= 0.0 && hmUV.x <= 1.0 && hmUV.y >= 0.0 && hmUV.y <= 1.0)
-                    {
-                        float hm = SAMPLE_TEXTURE2D_LOD(_HeightMapTex, sampler_HeightMapTex, hmUV, 0).r;
-                        heightOffset = lerp(_HeightMapMinOff, _HeightMapMaxOff, hm);
-                        float hmNormalized = saturate((hm - 0.5) / 0.5);
-                        heightMaskMod = pow(hmNormalized, 2.5);
-                    }
-                }
-                yMax = max(yMax + heightOffset, yMin + 0.05);
-
-                float tSlabMin2, tSlabMax2;
-                if (abs(rayDir.y) > 0.0001)
-                {
-                    float t0 = (yMin - rayOrigin.y) / rayDir.y;
-                    float t1 = (yMax - rayOrigin.y) / rayDir.y;
-                    tSlabMin2 = min(t0, t1);
-                    tSlabMax2 = max(t0, t1);
-                }
-                else
-                {
-                    bool inside = (rayOrigin.y >= yMin && rayOrigin.y <= yMax);
-                    tSlabMin2 = inside ? 0.0 : 1.0;
-                    tSlabMax2 = inside ? sceneDist : 0.0;
-                }
-                float tStart = max(tSlabMin2, 0.0);
-                float tEnd = min(tSlabMax2, sceneDist);
-
+                float tStart = max(tSlabMin, 0.0);
+                float tEnd = min(tSlabMax, sceneDist);
                 float pathLen = max(tEnd - tStart, 0.0);
                 if (pathLen <= 0.0001) return float4(0, 0, 0, 0);
 
@@ -489,20 +443,33 @@ Shader "FogSimulation/FlatFogNS"
                         AddRaySpan(enter, leave, spanStart, spanLength);
                     }
 
-                    float covered = 0.0;
-                    pathLen = 0.0;
-                    [unroll]
-                    for (int sj = 0; sj < FOG_RAY_SPANS; sj++)
-                    {
-                        float from = max(spanStart[sj], covered);
-                        float to = spanLength[sj];
-                        float len = spanStart[sj] < 1e8 ? max(to - from, 0.0) : 0.0;
-                        spanStart[sj] = from;
-                        spanLength[sj] = len;
-                        covered = len > 0.0 ? to : covered;
-                        pathLen += len;
-                    }
+                }
+                else if (relief)
+                {
+                    float farLimit = _FogFarDistance > 0.0 ? _FogFarDistance : 1e6;
+                    AddRaySpan(tStart, min(tEnd, farLimit), spanStart, spanLength);
+                }
+
+                if (spanned)
+                {
+                    pathLen = ResolveRaySpans(spanStart, spanLength);
                     if (pathLen <= 0.0001) return float4(0, 0, 0, 0);
+
+                    if (relief)
+                    {
+                        float4 starts = float4(spanStart[0], spanStart[1], spanStart[2], spanStart[3]);
+                        float4 lengths = float4(spanLength[0], spanLength[1], spanLength[2], spanLength[3]);
+                        pathLen = ClipSpansToRelief(rayOrigin, rayDir, shellMin, shellMax, starts, lengths);
+                        if (pathLen <= 0.0001) return float4(0, 0, 0, 0);
+                        spanStart[0] = starts.x;
+                        spanStart[1] = starts.y;
+                        spanStart[2] = starts.z;
+                        spanStart[3] = starts.w;
+                        spanLength[0] = lengths.x;
+                        spanLength[1] = lengths.y;
+                        spanLength[2] = lengths.z;
+                        spanLength[3] = lengths.w;
+                    }
 
                     int zoneCap = 32;
                     if (_UseDistanceLOD > 0.5)
@@ -520,9 +487,11 @@ Shader "FogSimulation/FlatFogNS"
                 float stepLen = pathLen / (float)sampleCount;
                 bool highDetailNoise = (sampleCount >= 4);
 
-                float jitter = InterleavedGradientNoise(IN.posCS.xy);
+                float jitter = halfRes ? FogOrderedJitter(halfPixel) : InterleavedGradientNoise(IN.posCS.xy);
 
-                float3 midPos = rayOrigin + rayDir * ((tStart + tEnd) * 0.5);
+                float midDist = relief ? spanStart[0] + spanLength[0] * 0.5 : (tStart + tEnd) * 0.5;
+                float3 midPos = rayOrigin + rayDir * midDist;
+                float groundLevel = relief ? shellMin + FogReliefShift(worldPos.xz) : yMin;
                 float2 range = max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001));
                 float2 paintRange = max(_PaintWorldMax - _PaintWorldMin, float2(0.001, 0.001));
                 float2 lightDirXZ = normalize(_MainLightPosition.xz + float2(0.0001, 0.0001));
@@ -534,7 +503,7 @@ Shader "FogSimulation/FlatFogNS"
                 for (int i = 0; i < sampleCount; i++)
                 {
                     float t = tStart + ((float)i + jitter) * stepLen;
-                    if (zoned)
+                    if (spanned)
                     {
                         float along = ((float)i + jitter) * stepLen;
                         t = -1.0;
@@ -557,11 +526,11 @@ Shader "FogSimulation/FlatFogNS"
 
                     float areaMask = 1.0;
                     float columnMask = 1.0;
-                    float zoneDensityMul = 1.0;
+                    float areaDensityMul = 1.0;
                     float localTop = baseFogTop;
-                    float localFloor = yMin;
-                    float2 windDir = _WindDir;
-                    float windSpeed = _WindSpeed;
+                    float localFloor = relief ? _FogFloor : yMin;
+                    float sampleY = samplePos.y;
+                    float2 windScroll = _WindScroll;
 
                     if (zoned)
                     {
@@ -570,22 +539,32 @@ Shader "FogSimulation/FlatFogNS"
                         float4 zh = _ZoneHeights[zoneIndex];
                         areaMask = saturate(zm.a);
                         columnMask = zh.w > 0.0 ? step(0.001, areaMask) : areaMask;
-                        zoneDensityMul = max(zm.r, 0.0) * (1.0 - smoothstep(_ZoneViewDistance * 0.8, _ZoneViewDistance, t));
+                        areaDensityMul = max(zm.r, 0.0) * (1.0 - smoothstep(_ZoneViewDistance * 0.8, _ZoneViewDistance, t));
                         localTop = _FogFloor + zm.g * max(_FogHeight, 0.05);
                         localFloor = max(yMin, zh.x);
-                        windDir = _ZoneWind[zoneIndex].xy;
-                        windSpeed = _ZoneWind[zoneIndex].z;
-                        if (samplePos.y < localFloor) continue;
+                        windScroll = _ZoneScroll[zoneIndex].xy;
+                        bool warped = relief && _ZoneBoundsMin[zoneIndex].w > 0.5;
+                        if (warped) sampleY -= FogReliefShift(samplePos.xz);
+                        if (sampleY < localFloor - (warped ? _ReliefTolerance : 0.0)) continue;
+                    }
+                    else if (relief)
+                    {
+                        sampleY -= FogReliefShift(samplePos.xz);
+                        if (sampleY < localFloor - _ReliefTolerance) continue;
+                        float fadeStart = max(_FogNearDistance, 0.1);
+                        if (_FogFarDistance > 0.0)
+                            areaDensityMul = 1.0 - saturate((t - fadeStart) / max(_FogFarDistance - fadeStart, 0.1));
                     }
 
                     if (_UsePaintMask > 0.5)
                     {
                         float2 pUV = (samplePos.xz - _PaintWorldMin) / paintRange;
-                        float pm = (pUV.x >= 0.0 && pUV.x <= 1.0 && pUV.y >= 0.0 && pUV.y <= 1.0)
-                            ? SAMPLE_TEXTURE2D_LOD(_PaintMaskTex, sampler_PaintMaskTex, pUV, 0).r
-                            : 0.0;
-                        areaMask *= saturate(pm);
-                        columnMask *= saturate(pm);
+                        float4 paint = (pUV.x >= 0.0 && pUV.x <= 1.0 && pUV.y >= 0.0 && pUV.y <= 1.0)
+                            ? SAMPLE_TEXTURE2D_LOD(_PaintMaskTex, sampler_PaintMaskTex, pUV, 0)
+                            : float4(0.0, 0.0, 0.0, 1.0);
+                        areaMask *= saturate(paint.r);
+                        columnMask *= saturate(paint.r);
+                        areaDensityMul *= paint.a > FOG_PAINT_UNSET ? 1.0 : paint.a * FOG_PAINT_DENSITY_SCALE;
                     }
 
                     if (areaMask <= 0.001) continue;
@@ -608,16 +587,15 @@ Shader "FogSimulation/FlatFogNS"
 
                     float localFogHeight = max(localTop - localFloor, 0.05);
                     float colTop = lerp(localTop, localFloor + colDens * localFogHeight, _HeightFromDensity);
-                    if (samplePos.y > colTop) continue;
+                    if (sampleY > colTop) continue;
 
                     float colSpan = max(colTop - localFloor, 0.05);
-                    float heightNorm = saturate((samplePos.y - localFloor) / colSpan);
+                    float heightNorm = saturate((sampleY - localFloor) / colSpan);
                     float heightCurve;
                     if (_HeightFalloffMode < 0.5)
                         heightCurve = exp(-heightNorm * _FogHeightFalloff) * saturate(1.0 - heightNorm * heightNorm);
                     else
                         heightCurve = pow(saturate(sin(heightNorm * 3.14159265)), _FogHeightFalloff);
-                    heightCurve *= heightMaskMod;
                     if (heightCurve <= 0.001) continue;
 
                     float2 fogUV = fogUV0;
@@ -650,12 +628,12 @@ Shader "FogSimulation/FlatFogNS"
                     simDensity *= areaMask * (1.0 - solid);
                     simRim *= 1.0 - solid;
 
-                    float wispyNoise = SampleWispy(parallaxXZ, windDir, windSpeed, highDetailNoise);
+                    float wispyNoise = SampleWispy(parallaxXZ, windScroll, highDetailNoise);
                     float boostedDensity = simDensity * (1.0 + simRim * _WakeRimStrength * 0.6);
                     float combined = boostedDensity * lerp(0.455, 1.25, wispyNoise);
                     float shaped = SAMPLE_TEXTURE2D_LOD(_FogCurveTex, sampler_FogCurveTex, float2(saturate(combined), 0.5), 0).r;
 
-                    float groundHit = (worldPos.y <= yMin + 0.2) ? 1.0 : 0.0;
+                    float groundHit = (worldPos.y <= groundLevel + 0.2) ? 1.0 : 0.0;
                     float contactSoft = lerp(max(_DepthSoftness, 0.01), min(max(_DepthSoftness, 0.01) * 0.3, 0.3), groundHit);
                     float depthFade = saturate((sceneDist - t) / contactSoft);
 
@@ -670,10 +648,10 @@ Shader "FogSimulation/FlatFogNS"
                         shadowFactor = lerp(1.0, selfLit, _SoftShadowStrength);
                     }
 
-                    float localDensity = shaped * heightCurve * depthFade * areaMask * zoneDensityMul * _FogDensityGlobal * max(_FogContrast, 0.01);
+                    float localDensity = shaped * heightCurve * depthFade * areaMask * areaDensityMul * _FogDensityGlobal * max(_FogContrast, 0.01);
 
                     float angleFactor = lerp(1.0, pathLen / slabSpan, 0.3);
-                    float stepOptical = zoned
+                    float stepOptical = spanned
                         ? localDensity * 0.75 * stepLen / max(localFogHeight, 0.25)
                         : localDensity * angleFactor / (float)sampleCount;
 
@@ -689,7 +667,7 @@ Shader "FogSimulation/FlatFogNS"
                 float alpha = smoothstep(0.0, max(_FogSoftEdge, 0.001), rawAlpha);
 
                 float distFade = 1.0;
-                if (!zoned && _FogFarDistance > 0.0)
+                if (!spanned && _FogFarDistance > 0.0)
                 {
                     float near = max(_FogNearDistance, 0.1);
                     distFade = 1.0 - saturate((sceneDist - near) / max(_FogFarDistance - near, 0.1));
@@ -1082,9 +1060,10 @@ Shader "FogSimulation/FlatFogNS"
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "FogHalfRes.hlsl"
+
             TEXTURE2D(_FogHalfTex);
-            SAMPLER(sampler_FogHalfTex);
-            float2 _HalfTexelSize;
 
             struct Attributes { uint vertexID : SV_VertexID; };
             struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
@@ -1096,24 +1075,30 @@ Shader "FogSimulation/FlatFogNS"
                 return OUT;
             }
 
-            float InterleavedGradientNoise(float2 pixelPos)
-            {
-                float3 magic = float3(0.06711056, 0.00583715, 52.9829189);
-                return frac(magic.z * frac(dot(pixelPos, magic.xy)));
-            }
-
             float4 UpscaleFrag(Varyings IN) : SV_Target
             {
-                float2 uv = IN.uv;
-                float2 t = _HalfTexelSize;
-                float4 s = (
-                    SAMPLE_TEXTURE2D(_FogHalfTex, sampler_FogHalfTex, uv + float2(-0.5, -0.5) * t) +
-                    SAMPLE_TEXTURE2D(_FogHalfTex, sampler_FogHalfTex, uv + float2(0.5, -0.5) * t) +
-                    SAMPLE_TEXTURE2D(_FogHalfTex, sampler_FogHalfTex, uv + float2(-0.5, 0.5) * t) +
-                    SAMPLE_TEXTURE2D(_FogHalfTex, sampler_FogHalfTex, uv + float2(0.5, 0.5) * t)) * 0.25;
-                float d = InterleavedGradientNoise(IN.posCS.xy);
-                s.a = saturate(s.a + (d - 0.5) * 0.02);
-                return s;
+                int2 pixel = (int2)floor(IN.uv * _FogFullSize.xy);
+                int2 base = pixel >> 1;
+                int2 lastTexel = (int2)_FogHalfSize.xy - 1;
+                float2 f = (float2)(pixel & 1) * 0.5;
+                float center = FogLoadDepth(pixel);
+                float2 gradient = FogDepthGradient(pixel, 1, center);
+
+                float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+                float weightSum = 0.0;
+                [unroll]
+                for (int i = 0; i < 4; i++)
+                {
+                    int2 corner = int2(i & 1, i >> 1);
+                    int2 texel = min(base + corner, lastTexel);
+                    float2 bilinear = lerp(1.0 - f, f, (float2)corner);
+                    float depth = FogLoadDepth(texel * 2);
+                    float predicted = center + dot(gradient, (float2)(texel * 2 - pixel));
+                    float w = (bilinear.x * bilinear.y + 0.01) * FogDepthWeight(depth, predicted, center) + 1e-6;
+                    sum += LOAD_TEXTURE2D_LOD(_FogHalfTex, texel, 0) * w;
+                    weightSum += w;
+                }
+                return sum / weightSum;
             }
             ENDHLSL
         }
@@ -1396,14 +1381,14 @@ Shader "FogSimulation/FlatFogNS"
                 return OUT;
             }
 
-            float PaintSmoothFrag(Varyings IN) : SV_Target
+            float4 PaintSmoothFrag(Varyings IN) : SV_Target
             {
                 float2 uv = IN.uv;
                 float2 t = _PaintTexelSize.xy;
                 float sigma = max(_PaintSmoothRadius, 0.5);
                 float invTwoSigmaSq = 1.0 / (2.0 * sigma * sigma);
 
-                float sum = 0.0;
+                float4 sum = float4(0.0, 0.0, 0.0, 0.0);
                 float wSum = 0.0;
 
                 for (int oy = -2; oy <= 2; oy++)
@@ -1412,12 +1397,62 @@ Shader "FogSimulation/FlatFogNS"
                     {
                         float d2 = (float)(ox * ox + oy * oy);
                         float w = exp(-d2 * invTwoSigmaSq);
-                        float s = SAMPLE_TEXTURE2D_LOD(_PaintMaskTex, sampler_PaintMaskTex, saturate(uv + float2(ox, oy) * t * sigma), 0).r;
+                        float4 s = SAMPLE_TEXTURE2D_LOD(_PaintMaskTex, sampler_PaintMaskTex, saturate(uv + float2(ox, oy) * t * sigma), 0);
                         sum += s * w;
                         wSum += w;
                     }
                 }
                 return saturate(sum / max(wSum, 0.0001));
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogHalfResFilter"
+            ZWrite Off ZTest Always Cull Off Blend Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment HalfResFilterFrag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "FogHalfRes.hlsl"
+
+            TEXTURE2D(_FogHalfTex);
+
+            struct Attributes { uint vertexID : SV_VertexID; };
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes IN)
+            {
+                Varyings OUT;
+                OUT.posCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                return OUT;
+            }
+
+            float4 HalfResFilterFrag(Varyings IN) : SV_Target
+            {
+                int2 texel = (int2)floor(IN.uv * _FogHalfSize.xy);
+                int2 lastTexel = (int2)_FogHalfSize.xy - 1;
+                float center = FogLoadDepth(texel * 2);
+                float2 gradient = FogDepthGradient(texel * 2, 2, center) * 2.0;
+
+                float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+                float weightSum = 0.0;
+                [loop]
+                for (uint i = 0; i < 25; i++)
+                {
+                    int2 offset = int2(i % 5, i / 5) - 2;
+                    int2 tap = clamp(texel + offset, int2(0, 0), lastTexel);
+                    float depth = FogLoadDepth(tap * 2);
+                    float predicted = center + dot(gradient, (float2)(tap - texel));
+                    float w = (abs(offset.x) == 2 ? 0.5 : 1.0) * (abs(offset.y) == 2 ? 0.5 : 1.0);
+                    w *= FogDepthWeight(depth, predicted, center);
+                    sum += LOAD_TEXTURE2D_LOD(_FogHalfTex, tap, 0) * w;
+                    weightSum += w;
+                }
+                return sum / max(weightSum, 1e-5);
             }
             ENDHLSL
         }
