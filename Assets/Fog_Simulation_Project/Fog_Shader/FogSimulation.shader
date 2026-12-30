@@ -23,6 +23,10 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
 
+            TEXTURE2D(_WallClimbTex);
+            SAMPLER(sampler_WallClimbTex);
+            float _WallClimbHeight;
+
             TEXTURE2D(_DensityBuffer);
             SAMPLER(sampler_DensityBuffer);
             TEXTURE2D(_VelocityBuffer);
@@ -32,7 +36,7 @@ Shader "FogSimulation/FlatFogNS"
             float _PlayerSpeed, _PlayerRadius, _PlayerHeightFactor, _JumpShockwave, _JumpWaveProgress, _JumpWaveMaxRadius;
             float2 _PlayerUV, _JumpOriginUV, _JumpInertiaVel;
             float2 _PlayerGroundUV;
-            float _ResetFrame;
+            float _ResetFrame, _WallPileUp;
             float4 _DensityTexel;
 
             #define MAX_SPLATS 24
@@ -93,7 +97,8 @@ Shader "FogSimulation/FlatFogNS"
                 float rim = saturate(advected.a);
                 float density = saturate(advected.b);
                 float2 worldRange = max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001));
-                float2 flow = (advected.rg + vel * worldRange * dt) * exp(-0.45 * dt);
+                float2 carried = SAMPLE_TEXTURE2D_LOD(_DensityBuffer, sampler_DensityBuffer, saturate(baseUV - back), 0).rg;
+                float2 flow = (carried + vel * worldRange * dt) * exp(-lerp(0.2, 0.45, saturate(abs(field.b) * 0.5)) * dt);
                 flow *= min(1.0, 3.0 / max(length(flow), 1e-4));
 
                 for (int si = 0; si < _SplatCount; si++)
@@ -159,13 +164,23 @@ Shader "FogSimulation/FlatFogNS"
 
                 rim *= exp(-3.0 * dt);
 
-                if (field.b < 0.0 && field.b > -6.0)
+                if (abs(field.b) < 6.0 && field.a > -0.5)
                 {
                     float2 range = max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001));
-                    float2 n = FogWallNormal(uv);
-                    float2 innerVel = SampleVelWorldLocked(uv - n * FogWallBand() / range);
-                    float push = max(dot(innerVel + windVel, n), 0.0);
-                    rim = saturate(rim + push * exp(field.b) * (2.0 / max(_WindToUV, 1e-4)) * dt * (1.0 - rim));
+                    float2 n = FogWallNormal(uv) * (field.b < 0.0 ? 1.0 : -1.0);
+                    float2 incoming = SampleVelWorldLocked(uv - n * FogWallBand() / range) + windVel;
+                    float speed = dot(incoming, n) * range.x;
+                    float reach = exp(-abs(field.b));
+                    rim = saturate(rim + max(speed, 0.0) * reach * 2.0 * _WallPileUp * dt * (1.0 - rim));
+                    density = lerp(density, min(density, 0.35), saturate(max(-speed, 0.0) * reach * 1.6 * _WallPileUp * dt));
+                }
+
+                if (_WallClimbHeight > 0.001)
+                {
+                    float2 lifted = SAMPLE_TEXTURE2D_LOD(_WallClimbTex, sampler_WallClimbTex, saturate(baseUV), 0).rg;
+                    float landing = lifted.y * saturate(lifted.x);
+                    density = lerp(density, 1.0, saturate(landing * 1.2 * dt));
+                    rim = saturate(rim + landing * 1.6 * dt * (1.0 - rim));
                 }
 
                 float ob = StaticObstacle(uv);
@@ -210,6 +225,12 @@ Shader "FogSimulation/FlatFogNS"
             float _UseTerrainFog, _FogFarDistance, _FogNearDistance;
             float2 _FogWorldMin, _FogWorldMax;
             float4 _ShapeFarRect;
+            TEXTURE2D(_WallClimbTex);
+            SAMPLER(sampler_WallClimbTex);
+            float _WallClimbHeight, _WallClimbWidth;
+            TEXTURE2D(_SplashSkipTex);
+            #include "FogWalls.hlsl"
+            #include "FogSplash.hlsl"
 
             float _UseZones, _ZonesMinY, _ZonesMaxY, _ZoneViewDistance;
             float2 _ZoneFarMin, _ZoneFarMax;
@@ -280,7 +301,95 @@ Shader "FogSimulation/FlatFogNS"
                 return shape;
             }
 
-            float4 CompFrag(Varyings IN) : SV_Target
+            float4 MarchSplash(float3 scenePos, float jitter)
+            {
+                float3 origin = _WorldSpaceCameraPos;
+                float3 toScene = scenePos - origin;
+                float sceneDist = length(toScene);
+                float3 dir = toScene / max(sceneDist, 0.0001);
+                dir = float3(
+                    abs(dir.x) < 1e-5 ? 1e-5 : dir.x,
+                    abs(dir.y) < 1e-5 ? 1e-5 : dir.y,
+                    abs(dir.z) < 1e-5 ? 1e-5 : dir.z);
+
+                bool zoned = _UseZones > 0.5;
+                bool relief = _UseRelief > 0.5;
+                float low = zoned ? _ZonesMinY : _FogFloor;
+                float high = (zoned ? _ZonesMaxY : _FogFloor + max(_FogHeight, 0.05)) + _WallClimbHeight;
+                if (relief)
+                {
+                    low = min(low + min(_ReliefRange.x, 0.0), _FixedZonesY.x);
+                    high = max(high + max(_ReliefRange.x + _ReliefRange.y, 0.0), _FixedZonesY.y + _WallClimbHeight);
+                }
+
+                float3 boxA = (float3(_FogWorldMin.x, low, _FogWorldMin.y) - origin) / dir;
+                float3 boxB = (float3(_FogWorldMax.x, high, _FogWorldMax.y) - origin) / dir;
+                float3 boxNear = min(boxA, boxB);
+                float3 boxFar = max(boxA, boxB);
+                float tEnd = min(min(boxFar.x, min(boxFar.y, boxFar.z)), sceneDist);
+                float t = max(max(boxNear.x, max(boxNear.y, boxNear.z)), 0.0);
+                float2 range = max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001));
+                float width = max(_WallClimbWidth, 0.1);
+                float fine = max(width * 0.2, 0.14);
+
+                float light = 0.0;
+                float through = 1.0;
+                t += jitter * fine;
+                float2 cellSize = range / FOG_SPLASH_CELLS;
+
+                [loop]
+                for (int i = 0; i < FOG_SPLASH_STEPS; i++)
+                {
+                    if (t >= tEnd || through < 0.03) break;
+                    float3 p = origin + dir * t;
+                    int2 cell = clamp((int2)floor((p.xz - _FogWorldMin) / cellSize), 0, (int)FOG_SPLASH_CELLS - 1);
+                    float skip = floor(LOAD_TEXTURE2D_LOD(_SplashSkipTex, cell, 0).r * 255.0 + 0.5);
+                    if (skip > 0.5)
+                    {
+                        float2 emptyMin = _FogWorldMin + ((float2)cell - skip + 1.0) * cellSize;
+                        float2 emptyMax = _FogWorldMin + ((float2)cell + skip) * cellSize;
+                        float2 leave = max((emptyMin - p.xz) / dir.xz, (emptyMax - p.xz) / dir.xz);
+                        t += max(min(leave.x, leave.y), 0.0) + 0.01 + jitter * fine;
+                        continue;
+                    }
+
+                    float4 state = FogSplashState(p.xz, range);
+                    float stepLen = fine * (1.0 + t * 0.02 + (float)i * 0.025);
+                    if (state.y < 0.01)
+                    {
+                        t += stepLen;
+                        continue;
+                    }
+
+                    float mask = 1.0;
+                    float ground = _FogFloor;
+                    float fogHeight = max(_FogHeight, 0.05);
+                    bool warped = relief;
+                    if (zoned)
+                    {
+                        int zoneIndex;
+                        float4 zone = SampleZoneMap(p.xz, 0.0, zoneIndex);
+                        mask = saturate(zone.a * 2.0) * saturate(zone.r);
+                        ground = _ZoneHeights[zoneIndex].x;
+                        fogHeight = max(_FogFloor + zone.g * fogHeight - ground, 0.05);
+                        warped = relief && _ZoneBoundsMin[zoneIndex].w > 0.5;
+                    }
+                    if (warped) ground += FogReliefShift(p.xz);
+
+                    float shade;
+                    float density = FogSplashDensity(p, p.y - ground, fogHeight, range, state, shade) * mask;
+                    density *= saturate((sceneDist - t) * 6.0);
+                    float stepAlpha = 1.0 - exp(-density * _FogDensityGlobal * 0.9 * stepLen);
+                    light += through * stepAlpha * lerp(0.8, 1.08, shade);
+                    through *= 1.0 - stepAlpha;
+                    t += stepLen;
+                }
+
+                float alpha = (1.0 - through) * _FogColor.a;
+                return float4(_FogColor.rgb * light * _FogColor.a, alpha);
+            }
+
+            float4 FogBody(Varyings IN)
             {
                 bool halfRes = _IsHalfRes > 0.5;
                 int2 halfPixel = (int2)floor(IN.uv * _FogHalfSize.xy);
@@ -583,6 +692,24 @@ Shader "FogSimulation/FlatFogNS"
                 }
                 return outCol;
             }
+            
+            float4 CompFrag(Varyings IN) : SV_Target
+            {
+                float4 body = FogBody(IN);
+                if (_WallClimbHeight < 0.001) return body;
+
+                bool halfRes = _IsHalfRes > 0.5;
+                int2 halfPixel = (int2)floor(IN.uv * _FogHalfSize.xy);
+                float2 screenUV = halfRes ? ((float2)(halfPixel * 2) + 0.5) * _FogFullSize.zw : IN.uv;
+                float rawDepth = halfRes ? LoadSceneDepth((uint2)(halfPixel * 2)) : SampleSceneDepth(screenUV);
+                float jitter = halfRes ? FogOrderedJitter(halfPixel) : InterleavedGradientNoise(IN.posCS.xy);
+                float3 scenePos = ComputeWorldSpacePosition(screenUV, rawDepth, UNITY_MATRIX_I_VP);
+                float4 splash = MarchSplash(scenePos, jitter);
+
+                if (_PremultiplyAlpha > 0.5) return splash + body * (1.0 - splash.a);
+                float alpha = splash.a + body.a * (1.0 - splash.a);
+                return float4((splash.rgb + body.rgb * body.a * (1.0 - splash.a)) / max(alpha, 0.0001), alpha);
+            }
             ENDHLSL
         }
 
@@ -656,7 +783,9 @@ Shader "FogSimulation/FlatFogNS"
                 float walls = SAMPLE_TEXTURE2D_LOD(_DivergenceTex, sampler_DivergenceTex, uv, 0).g;
                 float4 p = FogPressureNeighbours(uv, FogPressureTap(uv), walls);
                 vel -= float2(p.x - p.y, p.z - p.w) * 0.5;
-                vel = FogApplyWall(vel, uv, FogSampleField(uv).b);
+                float4 field = FogSampleField(uv);
+                vel = FogCollideWall(vel, field.rg * _WindToUV, uv, field.b);
+                vel = field.a < -0.5 ? float2(0.0, 0.0) : vel;
                 return vel * min(1.0, 0.6 / max(length(vel), 1e-5));
             }
             ENDHLSL
@@ -673,6 +802,10 @@ Shader "FogSimulation/FlatFogNS"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
+
+            TEXTURE2D(_WallClimbTex);
+            SAMPLER(sampler_WallClimbTex);
+            float _WallClimbHeight;
 
             TEXTURE2D(_VelocityBuffer);
             SAMPLER(sampler_VelocityBuffer);
@@ -734,6 +867,11 @@ Shader "FogSimulation/FlatFogNS"
                 float dx = EddyStream(p + float2(e, 0.0)) - EddyStream(p - float2(e, 0.0));
                 float dy = EddyStream(p + float2(0.0, e)) - EddyStream(p - float2(0.0, e));
                 return float2(dy, -dx) / (2.0 * e);
+            }
+
+            float2 LiftAt(float2 uv)
+            {
+                return SAMPLE_TEXTURE2D_LOD(_WallClimbTex, sampler_WallClimbTex, saturate(uv), 0).rg;
             }
 
             float2 VelSimFrag(Varyings IN) : SV_Target
@@ -819,7 +957,21 @@ Shader "FogSimulation/FlatFogNS"
                 }
                 vel += _VorticityStrength * 3.0 * vortForce * dt * obGate;
 
-                vel = FogApplyWall(vel, uv, field.b);
+                if (_WallClimbHeight > 0.001)
+                {
+                    float2 lifted = LiftAt(baseUV);
+                    float2 texel = 2.0 * _InvVelRes;
+                    float2 slope = float2(
+                        LiftAt(baseUV + float2(texel.x, 0.0)).x - LiftAt(baseUV - float2(texel.x, 0.0)).x,
+                        LiftAt(baseUV + float2(0.0, texel.y)).x - LiftAt(baseUV - float2(0.0, texel.y)).x) / (2.0 * texel * worldRange);
+                    slope *= min(1.0, 3.0 / max(length(slope), 0.001));
+                    float2 spot = lerp(_FogWorldMin, _FogWorldMax, uv);
+                    float swirl = ValueNoise(spot * 0.9 + float2(_EddyTime * 5.0, -_EddyTime * 4.0)) * 2.0 - 1.0;
+                    float2 fall = -slope * (0.6 + 0.8 * swirl) + float2(-slope.y, slope.x) * swirl * 1.6;
+                    vel += fall * lifted.y * (0.3 + 0.9 * _WallBounce) * dt / worldRange;
+                }
+
+                vel = FogCollideWall(vel, windVel, uv, field.b);
                 float vm = length(vel);
                 if (vm > 0.6) vel = (vel / vm) * 0.6;
                 return vel;
@@ -1077,6 +1229,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             #include "FogZoneShapes.hlsl"
+            #include "FogWalls.hlsl"
 
             #define MAX_OBSTACLES 24
             int _ObstacleCount;
@@ -1119,7 +1272,12 @@ Shader "FogSimulation/FlatFogNS"
                     float r = max(_ObstaclePos[oi].z, 0.002);
                     solid = max(solid, 1.0 - smoothstep(r * 0.85, r * 1.05, length(uv - _ObstaclePos[oi].xy)));
                 }
-                return float4(wind, clamp(wall, -100.0, 100.0), solid);
+                
+                wall = clamp(wall, -100.0, 100.0);
+                float open = FogSampleWall(worldXZ).x - _WallDecode.z;
+                float side = wall < 0.0 ? -1.0 : 1.0;
+                float blocked = open < 0.0 ? 1.0 : 0.0;
+                return float4(wind, side * min(abs(wall), open), solid - blocked);
             }
             ENDHLSL
         }
@@ -1199,18 +1357,20 @@ Shader "FogSimulation/FlatFogNS"
                 return OUT;
             }
 
-            float HalfAlpha(int2 texel, int2 lastTexel)
+            float HalfAlpha(float2 texel, float x, float y)
             {
-                return LOAD_TEXTURE2D_LOD(_FogHalfTex, clamp(texel, int2(0, 0), lastTexel), 0).a;
+                return SAMPLE_TEXTURE2D_LOD(_FogHalfTex, sampler_LinearClamp, (texel + 0.5 + float2(x, y)) * _FogHalfSize.zw, 0).a;
             }
 
             float4 HalfResFilterFrag(Varyings IN) : SV_Target
             {
                 int2 texel = (int2)floor(IN.uv * _FogHalfSize.xy);
                 int2 lastTexel = (int2)_FogHalfSize.xy - 1;
-                float coverage = HalfAlpha(texel, lastTexel)
-                    + HalfAlpha(texel + int2(2, 0), lastTexel) + HalfAlpha(texel - int2(2, 0), lastTexel)
-                    + HalfAlpha(texel + int2(0, 2), lastTexel) + HalfAlpha(texel - int2(0, 2), lastTexel);
+                float coverage = HalfAlpha(texel, 0.0, 0.0)
+                    + HalfAlpha(texel, 1.5, 0.0) + HalfAlpha(texel, -1.5, 0.0)
+                    + HalfAlpha(texel, 0.0, 1.5) + HalfAlpha(texel, 0.0, -1.5)
+                    + HalfAlpha(texel, 1.5, 1.5) + HalfAlpha(texel, -1.5, 1.5)
+                    + HalfAlpha(texel, 1.5, -1.5) + HalfAlpha(texel, -1.5, -1.5);
                 if (coverage <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
 
                 float center = FogLoadDepth(texel * 2);
@@ -1327,12 +1487,20 @@ Shader "FogSimulation/FlatFogNS"
                 float2 uv = IN.uv;
                 float2 du = float2(_InvVelRes, 0.0);
                 float2 dv = float2(0.0, _InvVelRes);
-                float div = 0.5 * (SampleVel(uv + du).x - SampleVel(uv - du).x + SampleVel(uv + dv).y - SampleVel(uv - dv).y);
-                float sd = FogSampleField(uv).b;
-                float walls = (Blocked(uv + du, sd) ? 1.0 : 0.0)
-                    + (Blocked(uv - du, sd) ? 2.0 : 0.0)
-                    + (Blocked(uv + dv, sd) ? 4.0 : 0.0)
-                    + (Blocked(uv - dv, sd) ? 8.0 : 0.0);
+                float4 field = FogSampleField(uv);
+                float sd = field.b;
+                float4 blocked = float4(
+                    Blocked(uv + du, sd) ? 1.0 : 0.0,
+                    Blocked(uv - du, sd) ? 1.0 : 0.0,
+                    Blocked(uv + dv, sd) ? 1.0 : 0.0,
+                    Blocked(uv - dv, sd) ? 1.0 : 0.0);
+                float2 wind = field.rg * _WindToUV;
+                float2 total = SampleVel(uv) + wind;
+                float4 faces = float4(SampleVel(uv + du).x + wind.x, SampleVel(uv - du).x + wind.x, SampleVel(uv + dv).y + wind.y, SampleVel(uv - dv).y + wind.y);
+                faces = lerp(faces, -total.xxyy, blocked);
+                float div = 0.5 * (faces.x - faces.y + faces.z - faces.w);
+                div = field.a < -0.5 ? 0.0 : div;
+                float walls = dot(blocked, float4(1.0, 2.0, 4.0, 8.0));
                 return float2(div - DivSource(uv), walls);
             }
             ENDHLSL
@@ -1393,6 +1561,7 @@ Shader "FogSimulation/FlatFogNS"
             {
                 float2 uv = IN.uv;
                 float2 worldXZ = lerp(_BakeWorldMin, _BakeWorldMax, uv);
+                float texelMeters = length(ddx(worldXZ)) + 1e-4;
                 float2 scroll = _WindScroll;
                 if (_UseZones > 0.5)
                 {
@@ -1416,7 +1585,12 @@ Shader "FogSimulation/FlatFogNS"
                     float airborne = 1.0 - saturate(_PlayerHeightFactor);
 
                     solid = saturate(FogSampleField(uv).a);
-                    flow = sim.rg * fade * _NoiseDistortion;
+                    float2 soft = ddx(uv).x * float2(1.5, 0.5);
+                    float2 smoothFlow = SAMPLE_TEXTURE2D_LOD(_DensityBuffer, sampler_DensityBuffer, uv + soft, 0).rg
+                        + SAMPLE_TEXTURE2D_LOD(_DensityBuffer, sampler_DensityBuffer, uv - soft, 0).rg
+                        + SAMPLE_TEXTURE2D_LOD(_DensityBuffer, sampler_DensityBuffer, uv + float2(-soft.y, soft.x), 0).rg
+                        + SAMPLE_TEXTURE2D_LOD(_DensityBuffer, sampler_DensityBuffer, uv - float2(-soft.y, soft.x), 0).rg;
+                    flow = smoothFlow * 0.25 * fade * _NoiseDistortion;
                     fill = lerp(1.0, sim.b, fade);
                     fillUpper = lerp(1.0, upperSim, fade);
                     rim = sim.a * fade * (1.0 - airborne * (1.0 - smoothstep(0.0, _PlayerRadius * 2.2, distToPlayer)));
@@ -1424,12 +1598,237 @@ Shader "FogSimulation/FlatFogNS"
 
                 float lower;
                 float upper;
-                FogLayerNoise(worldXZ, scroll, flow, _UpperLayerShear, lower, upper);
+                FogLayerNoise(worldXZ, scroll, flow, _UpperLayerShear, texelMeters, lower, upper);
 
                 float solidGate = 1.0 - solid;
                 float2 low = FogColumn(lower, fill * solidGate, rim);
                 float2 high = FogColumn(upper, fillUpper * solidGate, rim);
                 return float4(low, high);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogWallClimb"
+            ZWrite Off ZTest Always Cull Off Blend Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment WallClimbFrag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "FogSimulation.hlsl"
+            #include "FogZoneField.hlsl"
+            #include "FogWalls.hlsl"
+            #define MAX_SPLATS 24
+
+            TEXTURE2D(_VelocityBuffer);
+            SAMPLER(sampler_VelocityBuffer);
+            TEXTURE2D(_WallClimbPrev);
+            SAMPLER(sampler_WallClimbPrev);
+            float _WallClimbTime, _WallClimbDelta, _WallClimbStep, _WallClimbHeight, _WallClimbWidth;
+            float2 _WallClimbShift;
+            float4 _SplatPos[MAX_SPLATS], _SplatVel[MAX_SPLATS];
+            int _SplatCount;
+            float2 _JumpOriginUV;
+            float _JumpWaveProgress, _JumpWaveMaxRadius, _JumpShockwave;
+
+            struct Attributes { uint vertexID : SV_VertexID; };
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes IN)
+            {
+                Varyings OUT;
+                OUT.posCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                return OUT;
+            }
+
+            float2 VelocityAt(float2 worldXZ, float2 range)
+            {
+                return SAMPLE_TEXTURE2D_LOD(_VelocityBuffer, sampler_VelocityBuffer, (worldXZ - _FogWorldMin) / range, 0).rg * range;
+            }
+
+            float4 PreviousAt(float2 uv)
+            {
+                float inside = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)) > 0.0 ? 1.0 : 0.0;
+                return SAMPLE_TEXTURE2D_LOD(_WallClimbPrev, sampler_WallClimbPrev, uv, 0) * inside;
+            }
+
+            float OpenPath(float2 a, float2 b)
+            {
+                float nearest = min(FogSampleWall(lerp(a, b, 0.25)).x, min(FogSampleWall(lerp(a, b, 0.5)).x, FogSampleWall(lerp(a, b, 0.75)).x));
+                return smoothstep(-0.12, 0.02, nearest);
+            }
+
+            float DirectForce(float2 spot, float2 away, float2 range)
+            {
+                float force = 0.0;
+                for (int i = 0; i < _SplatCount; i++)
+                {
+                    float2 source = _FogWorldMin + _SplatPos[i].xy * range;
+                    float2 offset = (source - spot) / 1.3;
+                    float closeness = exp(-dot(offset, offset));
+                    if (closeness < 0.01) continue;
+                    closeness *= OpenPath(spot + away * 0.15, source);
+                    float2 velocity = _SplatVel[i].xy * range;
+                    force += closeness * _SplatVel[i].w * (max(-dot(velocity, away) - 0.3, 0.0) * 0.5 + length(velocity) * 0.06);
+                }
+
+                float progress = 1.0 - (1.0 - _JumpWaveProgress) * (1.0 - _JumpWaveProgress);
+                float2 origin = _FogWorldMin + _JumpOriginUV * range;
+                float2 ring = origin - spot;
+                float ringRadius = max(_JumpWaveMaxRadius * range.x, 0.5) * progress;
+                float ringOffset = (length(ring) - ringRadius) / 0.7;
+                float wave = exp(-ringOffset * ringOffset) * min(max(_JumpShockwave, 0.0), 1.5) * 0.55;
+                return force + (wave > 0.01 ? wave * OpenPath(spot + away * 0.15, origin) : 0.0);
+            }
+
+            float4 WallClimbFrag(Varyings IN) : SV_Target
+            {
+                float2 uv = IN.uv;
+                float2 range = max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001));
+                float2 worldXZ = _FogWorldMin + uv * range;
+                float2 wall = FogSampleWall(worldXZ);
+                if (wall.x > FOG_SPLASH_LIMIT) return float4(0.0, 0.0, 0.0, 0.0);
+
+                const float e = 0.35;
+                float2 slope = float2(
+                    FogSampleWall(worldXZ + float2(e, 0.0)).x - FogSampleWall(worldXZ - float2(e, 0.0)).x,
+                    FogSampleWall(worldXZ + float2(0.0, e)).x - FogSampleWall(worldXZ - float2(0.0, e)).x);
+                slope = clamp(slope, -1.0, 1.0);
+                float slopeLength = length(slope);
+                float2 away = slope / max(slopeLength, 0.001);
+                float2 previousUV = uv + _WallClimbShift;
+                float buried = max(0.12 - wall.x, 0.0);
+                float2 surface = worldXZ + away * buried;
+                float2 surfaceUV = previousUV + away * buried / range;
+
+                float4 field = FogSampleField((surface - _FogWorldMin) / range);
+                float2 windWorld = field.rg * _WindToUV * range.x;
+                float2 moving = VelocityAt(surface, range) + windWorld * 0.5;
+                float4 here = PreviousAt(surfaceUV);
+                moving *= min(1.0, 2.0 / max(length(moving), 0.001));
+                float2 drift = moving + away * min(here.x, 2.0) * (0.12 + 0.3 * _WallBounce);
+                float2 back = drift * _WallClimbStep;
+                if (FogSampleWall(surface - back).x < 0.0) back = float2(0.0, 0.0);
+
+                float2 backUV = surfaceUV - back / range;
+                float2 blur = 0.3 / range;
+                float4 state = PreviousAt(backUV);
+                float4 around = (PreviousAt(backUV + float2(blur.x, 0.0)) + PreviousAt(backUV - float2(blur.x, 0.0))
+                    + PreviousAt(backUV + float2(0.0, blur.y)) + PreviousAt(backUV - float2(0.0, blur.y))) * 0.25;
+                state = lerp(state, around, saturate(_WallClimbStep * 2.5));
+
+                float band = FogWallBand();
+                float2 nearWall = VelocityAt(surface + away * band * 1.3, range);
+                float2 midWall = VelocityAt(surface + away * band * 2.4, range);
+                float hit = max(-dot(nearWall, away), -dot(midWall, away));
+                float stir = max(length(nearWall), length(midWall));
+                float gust = ValueNoise(worldXZ * 0.6 + float2(_WallClimbTime * 0.7, -_WallClimbTime * 0.4));
+                float force = max(hit, 0.0) + max(stir - 0.45, 0.0) * 0.6 + max(-dot(windWorld, away) - 0.7, 0.0) * smoothstep(0.45, 0.8, gust) * 0.8;
+                force = max(force - 0.6, 0.0) * 1.6 * smoothstep(0.5, 0.65, slopeLength) * (1.0 - smoothstep(0.0, 0.12, max(state.y, around.y))) + DirectForce(surface, away, range);
+                float spread = max(wall.x, 0.0) / (max(_WallClimbWidth, 0.1) * 0.8);
+                float target = saturate(force * lerp(1.0, 1.9, _WallBounce)) * exp(-spread * spread) * step(0.05, slopeLength);
+                target *= 0.75 + 0.5 * ValueNoise(worldXZ * 1.1 + float2(-_WallClimbTime * 0.5, _WallClimbTime * 0.35) + 7.3);
+
+                float dt = _WallClimbDelta;
+                float reach = min(saturate(target) * _WallClimbHeight, wall.y + 0.3);
+                float height = reach > state.x
+                    ? lerp(state.x, reach, 1.0 - exp(-dt * 7.0))
+                    : state.x * exp(-dt * 0.6);
+                float amount = lerp(state.y * exp(-dt * 0.55), 1.0, saturate(target * 2.0) * (1.0 - exp(-dt * 12.0)));
+                float2 edge = min(uv, 1.0 - uv);
+                amount = min(amount, smoothstep(0.0, 0.05, min(edge.x, edge.y)));
+                amount = min(amount, 1.0 - smoothstep(FOG_SPLASH_LIMIT * 0.85, FOG_SPLASH_LIMIT, wall.x));
+                float thinning = smoothstep(0.6, 3.0, wall.x + (ValueNoise(worldXZ * 0.9 + _WallClimbTime * 0.3) - 0.5) * 1.6);
+                amount = max(amount * exp(-dt * thinning * 2.6) - 0.0004, 0.0);
+
+                float2 carried = (state.ba + drift * _WallClimbStep) * exp(-_WallClimbStep * 0.8);
+                carried *= min(1.0, 1.5 / max(length(carried), 0.001));
+                return float4(height, amount, carried);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogSplashCells"
+            ZWrite Off ZTest Always Cull Off Blend Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment SplashCellsFrag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "FogWalls.hlsl"
+
+            TEXTURE2D(_WallClimbTex);
+            SAMPLER(sampler_WallClimbTex);
+
+            struct Attributes { uint vertexID : SV_VertexID; };
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes IN)
+            {
+                Varyings OUT;
+                OUT.posCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                return OUT;
+            }
+
+            float4 SplashCellsFrag(Varyings IN) : SV_Target
+            {
+                float2 corner = floor(IN.uv * FOG_SPLASH_CELLS) / FOG_SPLASH_CELLS;
+                float most = 0.0;
+                [loop]
+                for (int i = 0; i < 16; i++)
+                {
+                    float2 tap = (float2((uint)i % 4u, (uint)i / 4u) * 2.0 + 1.0) / 8.0;
+                    most = max(most, SAMPLE_TEXTURE2D_LOD(_WallClimbTex, sampler_WallClimbTex, corner + tap / FOG_SPLASH_CELLS, 0).g);
+                }
+                return most > 0.004 ? 1.0 : 0.0;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogSplashSkip"
+            ZWrite Off ZTest Always Cull Off Blend Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment SplashSkipFrag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "FogWalls.hlsl"
+
+            TEXTURE2D(_SplashCellTex);
+
+            struct Attributes { uint vertexID : SV_VertexID; };
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes IN)
+            {
+                Varyings OUT;
+                OUT.posCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                return OUT;
+            }
+
+            float4 SplashSkipFrag(Varyings IN) : SV_Target
+            {
+                int2 cell = (int2)floor(IN.uv * FOG_SPLASH_CELLS);
+                int last = (int)FOG_SPLASH_CELLS - 1;
+                float nearest = FOG_SPLASH_FAR;
+                [loop]
+                for (int y = -FOG_SPLASH_RADIUS; y <= FOG_SPLASH_RADIUS; y++)
+                {
+                    [loop]
+                    for (int x = -FOG_SPLASH_RADIUS; x <= FOG_SPLASH_RADIUS; x++)
+                    {
+                        float used = LOAD_TEXTURE2D_LOD(_SplashCellTex, clamp(cell + int2(x, y), 0, last), 0).r;
+                        float ring = (float)max(abs(x), abs(y));
+                        nearest = min(nearest, used > 0.5 ? ring : FOG_SPLASH_FAR);
+                    }
+                }
+                return nearest / 255.0;
             }
             ENDHLSL
         }

@@ -170,6 +170,53 @@ namespace FogSimulation
         public bool ReliefActive => enablePaintMask && useTerrainFog && paintMaskAsset != null && reliefMapAsset != null;
         #endregion
 
+        #region Walls
+        [Header("Walls")]
+        public bool enableWalls = false;
+        public LayerMask wallMask = ~0;
+
+        [Range(0.1f, 3f)]
+        public float wallMinHeight = 0.5f;
+
+        [Range(0.1f, 1f)]
+        public float wallDetail = 0.25f;
+
+        [Range(0f, 1f)]
+        public float wallBounce = 0.35f;
+
+        [Range(0f, 3f)]
+        public float wallPileUp = 1f;
+
+        public bool enableWallClimb = true;
+
+        [Range(0.1f, 6f)]
+        public float wallClimbHeight = 2.5f;
+
+        [Range(0.2f, 4f)]
+        public float wallClimbWidth = 1f;
+
+        [Range(0f, 3f)]
+        public float wallClimbSpeed = 1f;
+
+        [HideInInspector]
+        public Texture2D wallMapAsset;
+
+        [HideInInspector]
+        public Vector2 wallWorldMin;
+
+        [HideInInspector]
+        public Vector2 wallWorldMax;
+
+        [HideInInspector]
+        public float wallCoverage;
+
+        public const float WallMapRange = 4f;
+        public const float WallMapHeight = 12f;
+
+        public bool WallsActive => enableWalls && wallMapAsset != null;
+        public bool WallClimbActive => WallsActive && enableWallClimb && wallClimbHeight > 0.01f;
+        #endregion
+
         #region PlayerInteraction
         [Header("Player Interaction")]
         [Range(0.005f, 0.25f)]

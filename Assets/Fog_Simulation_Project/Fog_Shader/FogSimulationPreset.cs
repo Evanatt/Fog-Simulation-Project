@@ -27,7 +27,25 @@ namespace FogSimulation
             float reliefMinY = target.reliefMinY;
             float reliefMaxY = target.reliefMaxY;
 
+            bool enableWalls = target.enableWalls;
+            LayerMask wallMask = target.wallMask;
+            float wallMinHeight = target.wallMinHeight;
+            float wallDetail = target.wallDetail;
+            Texture2D wallMap = target.wallMapAsset;
+            Vector2 wallMin = target.wallWorldMin;
+            Vector2 wallMax = target.wallWorldMax;
+            float wallCoverage = target.wallCoverage;
+
             CopySettings(settings, target);
+
+            target.enableWalls = enableWalls;
+            target.wallMask = wallMask;
+            target.wallMinHeight = wallMinHeight;
+            target.wallDetail = wallDetail;
+            target.wallMapAsset = wallMap;
+            target.wallWorldMin = wallMin;
+            target.wallWorldMax = wallMax;
+            target.wallCoverage = wallCoverage;
 
             target.useZones = useZones;
             target.enablePaintMask = enablePaintMask;
@@ -57,6 +75,7 @@ namespace FogSimulation
             dst.noiseTexture = src.noiseTexture;
             dst.paintMaskAsset = src.paintMaskAsset;
             dst.reliefMapAsset = src.reliefMapAsset;
+            dst.wallMapAsset = src.wallMapAsset;
             if (src.fogDensityCurve != null)
                 dst.fogDensityCurve = new AnimationCurve(src.fogDensityCurve.keys);
         }

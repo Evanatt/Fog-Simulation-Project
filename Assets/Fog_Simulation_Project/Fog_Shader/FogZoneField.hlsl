@@ -2,12 +2,11 @@
 #define FOG_ZONE_FIELD_HLSL
 
 #define FOG_FIELD_TEXEL (1.0 / 512.0)
-#define FOG_WALL_BOUNCE 0.35
 
 TEXTURE2D(_ZoneFieldTex);
 SAMPLER(sampler_ZoneFieldTex);
 float2 _FogWorldMin, _FogWorldMax;
-float _WindToUV;
+float _WindToUV, _WallBounce;
 
 float4 FogSampleField(float2 uv)
 {
@@ -40,7 +39,18 @@ float2 FogApplyWall(float2 vel, float2 uv, float sd)
     if (into <= 0.0) return vel;
 
     float k = 1.0 - smoothstep(band * 0.4, band, abs(sd));
-    return vel - n * into * k * (1.0 + FOG_WALL_BOUNCE);
+    return vel - n * into * k * (1.0 + _WallBounce);
+}
+
+float2 FogCollideWall(float2 vel, float2 wind, float2 uv, float sd)
+{
+    float band = FogWallBand();
+    if (abs(sd) >= band) return vel;
+
+    float2 n = FogWallNormal(uv) * (sd < 0.0 ? 1.0 : -1.0);
+    float k = 1.0 - smoothstep(band * 0.4, band, abs(sd));
+    float into = max(dot(vel + wind, n), 0.0) + max(dot(vel, n), 0.0) * _WallBounce;
+    return vel - n * into * k;
 }
 
 bool FogCrossesWall(float sdA, float sdB)

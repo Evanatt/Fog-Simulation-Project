@@ -14,6 +14,7 @@ namespace FogSimulation.Editor
         private bool _showPresets = true;
         private bool _showZones = true;
         private bool _showPaint = false;
+        private bool _showWalls = true;
         private bool _showSimulation = true;
         private bool _showNoise = true;
         private bool _showWind = true;
@@ -91,6 +92,11 @@ namespace FogSimulation.Editor
             DrawSection("Fog Zones", ref _showZones, () =>
             {
                 DrawZonesSection(feature, s);
+            }, feature);
+
+            DrawSection("Walls & Collisions", ref _showWalls, () =>
+            {
+                DrawWallsSection(feature, s);
             }, feature);
 
             DrawSection("Paint Mask", ref _showPaint, () =>
@@ -249,7 +255,8 @@ namespace FogSimulation.Editor
                     "2. Add FogController.cs to any scene GameObject\n" +
                     "3. Tag your character as 'Player'\n" +
                     "4. Use Fog Zones, Paint Mode, to control fog areas.\n" +
-                    "5. Enable Use Bounds as Collider on a zone to hold its fog inside.",
+                    "5. Enable Use Bounds as Collider on a zone to hold its fog inside.\n" +
+                    "6. In Walls & Collisions, turn on Collide with Walls and press Detect Walls.",
                     MessageType.Info);
             }
 
@@ -469,6 +476,176 @@ namespace FogSimulation.Editor
                 Texture preview = feature.PaintMaskPreviewTexture != null ? feature.PaintMaskPreviewTexture : s.paintMaskAsset;
                 DrawSmallPreview("Paint Mask Preview", preview);
             }
+        }
+
+        private static readonly GUIContent[] s_WallDetailLabels =
+        {
+            new GUIContent("Fine (0.12 m)"), new GUIContent("Normal (0.25 m)"), new GUIContent("Coarse (0.5 m)"), new GUIContent("Very Coarse (1 m)")
+        };
+        private static readonly float[] s_WallDetailValues = { 0.125f, 0.25f, 0.5f, 1f };
+
+        private static void DrawWallsSection(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            s.enableWalls = EditorGUILayout.ToggleLeft(
+                new GUIContent("Collide with Walls", "The fog stops at walls, flows around them and splashes when something pushes it against them."),
+                s.enableWalls, EditorStyles.boldLabel);
+
+            if (!s.enableWalls)
+            {
+                EditorGUILayout.HelpBox("Off: the fog passes through walls. Turn this on to make it hit them, pile up and climb.", MessageType.None);
+                return;
+            }
+
+            DrawWallDetection(feature, s);
+            DrawWallReaction(s);
+            DrawWallClimb(s);
+            DrawZoneEdges();
+        }
+
+        private static void DrawWallDetection(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField("1. Find the walls", EditorStyles.boldLabel);
+                DrawWallStatus(s);
+
+                int layers = EditorGUILayout.MaskField(
+                    new GUIContent("Layers", "Only colliders on these layers count as walls."),
+                    UnityEditorInternal.InternalEditorUtility.LayerMaskToConcatenatedLayersMask(s.wallMask),
+                    UnityEditorInternal.InternalEditorUtility.layers);
+                s.wallMask = UnityEditorInternal.InternalEditorUtility.ConcatenatedLayersMaskToLayerMask(layers);
+
+                s.wallMinHeight = EditorGUILayout.Slider(
+                    new GUIContent("Ignore Below (m)", "Objects lower than this do not stop the fog, such as steps or small rocks."),
+                    s.wallMinHeight, 0.1f, 3f);
+
+                int detail = 0;
+                for (int i = 1; i < s_WallDetailValues.Length; i++)
+                {
+                    if (Mathf.Abs(s_WallDetailValues[i] - s.wallDetail) < Mathf.Abs(s_WallDetailValues[detail] - s.wallDetail)) detail = i;
+                }
+                detail = EditorGUILayout.Popup(new GUIContent("Detail", "Finer detail follows thin walls better and takes longer to detect. It does not make the game slower."), detail, s_WallDetailLabels);
+                s.wallDetail = s_WallDetailValues[detail];
+
+                if (GUILayout.Button(s.wallMapAsset == null ? "Detect Walls" : "Detect Walls Again", GUILayout.Height(28)))
+                {
+                    EditorApplication.delayCall += () =>
+                    {
+                        if (FogWallBaker.Bake(feature)) FogWallOverlay.Visible = true;
+                        UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+                    };
+                }
+
+                using (new EditorGUI.DisabledScope(s.wallMapAsset == null))
+                    FogWallOverlay.Visible = EditorGUILayout.Toggle(new GUIContent("Show in Scene View", "Draws the detected walls in orange."), FogWallOverlay.Visible);
+            }
+        }
+
+        private static void DrawWallStatus(FogSimulationSettings s)
+        {
+            if (!FogWallBaker.TryGetArea(s, out Vector2 min, out Vector2 max))
+            {
+                EditorGUILayout.HelpBox("Add a Fog Zone first: walls are detected only where there are zones.", MessageType.Warning);
+                return;
+            }
+
+            float size = max.x - min.x;
+            float texel = size / FogWallBaker.ResolutionFor(s, size);
+            if (texel > s.wallDetail * 1.1f)
+                EditorGUILayout.HelpBox($"The fog area is {size:F0} m wide, so the finest detail possible is {texel:F2} m. Walls look thicker than they are.", MessageType.Info);
+
+            if (s.wallMapAsset == null)
+            {
+                EditorGUILayout.HelpBox("No walls detected yet. Press Detect Walls. Objects need a Collider to be found.", MessageType.Warning);
+                return;
+            }
+
+            if (!FogWallBaker.CoversArea(s))
+                EditorGUILayout.HelpBox("A zone is outside the detected area. Detect the walls again.", MessageType.Warning);
+            else if (s.wallCoverage <= 0f)
+                EditorGUILayout.HelpBox($"No walls found. Check that they have a Collider, that their layer is selected, that they are not tagged \"{s.paintTargetTag}\", and that they are taller than Ignore Below.", MessageType.Warning);
+            else if (s.wallCoverage > 0.6f)
+                EditorGUILayout.HelpBox($"{s.wallCoverage * 100f:F0}% of the area counts as wall. The floor is probably being detected: tag it \"{s.paintTargetTag}\" or raise Ignore Below.", MessageType.Warning);
+            else
+                EditorGUILayout.HelpBox($"Walls ready: {s.wallCoverage * 100f:F1}% of a {s.wallWorldMax.x - s.wallWorldMin.x:F0} m area. Detect again after moving or adding walls.", MessageType.Info);
+        }
+
+        private static void DrawWallReaction(FogSimulationSettings s)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField("2. How the fog reacts", EditorStyles.boldLabel);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("Soft", EditorStyles.miniButtonLeft)) ApplyWallStyle(s, 0.15f, 0.5f, 1.2f, 0.8f, 0.7f);
+                    if (GUILayout.Button("Natural", EditorStyles.miniButtonMid)) ApplyWallStyle(s, 0.35f, 1f, 2.5f, 1f, 1f);
+                    if (GUILayout.Button("Dramatic", EditorStyles.miniButtonRight)) ApplyWallStyle(s, 0.7f, 2f, 4.5f, 1.4f, 1.3f);
+                }
+                s.wallBounce = EditorGUILayout.Slider(new GUIContent("Splash", "How strongly the fog bounces and bursts when it is pushed against a wall."), s.wallBounce, 0f, 1f);
+                s.wallPileUp = EditorGUILayout.Slider(new GUIContent("Pile Up", "How much fog gathers on the side the wind hits, and how much it clears on the sheltered side."), s.wallPileUp, 0f, 3f);
+            }
+        }
+
+        private static void ApplyWallStyle(FogSimulationSettings s, float bounce, float pileUp, float height, float width, float speed)
+        {
+            s.wallBounce = bounce;
+            s.wallPileUp = pileUp;
+            s.wallClimbHeight = height;
+            s.wallClimbWidth = width;
+            s.wallClimbSpeed = speed;
+            GUI.changed = true;
+        }
+
+        private static void DrawWallClimb(FogSimulationSettings s)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                s.enableWallClimb = EditorGUILayout.ToggleLeft(
+                    new GUIContent("3. Wall Climbing", "The fog bursts up a wall only where something pushes it, such as the player, a landing or a strong wind, and then it falls and fades."),
+                    s.enableWallClimb, EditorStyles.boldLabel);
+                if (!s.enableWallClimb) return;
+
+                s.wallClimbHeight = EditorGUILayout.Slider(new GUIContent("Wall Climb Height (m)", "How high the strongest splash can reach. It does not change the rest of the fog, and it never goes over the top of the wall."), s.wallClimbHeight, 0.1f, 6f);
+                s.wallClimbWidth = EditorGUILayout.Slider(new GUIContent("Thickness (m)", "How far the splash spreads away from the wall."), s.wallClimbWidth, 0.2f, 4f);
+                s.wallClimbSpeed = EditorGUILayout.Slider(new GUIContent("Motion", "How fast the splash rises, falls and fades."), s.wallClimbSpeed, 0f, 3f);
+            }
+        }
+
+        private static void DrawZoneEdges()
+        {
+            if (FogZone.Active.Count == 0) return;
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.LabelField(new GUIContent("4. Solid Fog Zone edges", "A solid edge holds the fog inside the zone, like an invisible wall."), EditorStyles.boldLabel);
+                    if (GUILayout.Button("All", EditorStyles.miniButtonLeft, GUILayout.Width(40))) SetZoneEdges(true);
+                    if (GUILayout.Button("None", EditorStyles.miniButtonRight, GUILayout.Width(44))) SetZoneEdges(false);
+                }
+
+                for (int i = 0; i < FogZone.Active.Count; i++)
+                {
+                    FogZone zone = FogZone.Active[i];
+                    if (zone == null) continue;
+                    bool solid = EditorGUILayout.Toggle(zone.name, zone.useBoundsAsCollider);
+                    if (solid != zone.useBoundsAsCollider) SetZoneEdge(zone, solid);
+                }
+            }
+        }
+
+        private static void SetZoneEdges(bool solid)
+        {
+            for (int i = 0; i < FogZone.Active.Count; i++)
+            {
+                if (FogZone.Active[i] != null) SetZoneEdge(FogZone.Active[i], solid);
+            }
+        }
+
+        private static void SetZoneEdge(FogZone zone, bool solid)
+        {
+            Undo.RecordObject(zone, "Solid Fog Zone Edge");
+            zone.useBoundsAsCollider = solid;
+            EditorUtility.SetDirty(zone);
         }
 
         private static void DrawFollowTerrain(FogSimulationFeature feature, FogSimulationSettings s)

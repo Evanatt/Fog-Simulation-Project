@@ -89,6 +89,10 @@ namespace FogSimulation
         private float _lastWindTime = -1f;
         private float _turbulenceScroll;
         private float _eddyTime;
+        private float _wallClimbTime;
+        private float _wallClimbDelta;
+        private float _wallClimbStep;
+        private Vector2 _wallClimbOrigin;
         private int _zoneHash;
         private int _obstacleCount;
         private int _bakedZoneHash;
@@ -583,6 +587,8 @@ namespace FogSimulation
             hash = hash * 31 + windSpeed.GetHashCode();
             hash = hash * 31 + Settings.fogFloorY.GetHashCode();
             hash = hash * 31 + Settings.fogHeight.GetHashCode();
+            hash = hash * 31 + (Settings.WallsActive ? s_WallMapVersion + 1 : 0);
+            hash = hash * 31 + (Settings.WallsActive ? Settings.wallMapAsset.GetInstanceID() : 0);
             hash = hash * 31 + (Settings.useZones ? _activeZoneCount + 1 : 0);
             int segments = 0;
             for (int i = 0; i < _activeZoneCount; i++)
@@ -680,6 +686,10 @@ namespace FogSimulation
             float metersPerUnit = WindMetersPerUnit * dt;
             _turbulenceScroll += Settings.turbulenceSpeed * 0.45f * dt;
             _eddyTime += Settings.turbulenceSpeed * 0.12f * dt;
+            _wallClimbTime += Settings.wallClimbSpeed * dt;
+            _wallClimbDelta = Mathf.Min(_wallClimbDelta + Settings.wallClimbSpeed * dt, 0.2f);
+            _wallClimbStep = Mathf.Min(_wallClimbStep + dt, 0.1f);
+            _material.SetFloat(s_WallClimbTime, _wallClimbTime);
             Vector2 globalDir = ResolveGlobalWind(out float globalSpeed);
             _windScroll += globalDir * (globalSpeed * metersPerUnit);
 
@@ -750,6 +760,27 @@ namespace FogSimulation
             _material.SetVector(s_ReliefRect, new Vector4(Settings.reliefWorldMin.x, Settings.reliefWorldMin.y, 1f / size.x, 1f / size.y));
             _material.SetVector(s_ReliefRange, new Vector4(Settings.reliefMinY - Settings.fogFloorY, Settings.reliefMaxY - Settings.reliefMinY, 0f, 0f));
             _material.SetFloat(s_ReliefTolerance, ReliefTolerance);
+        }
+        #endregion
+
+        #region Walls
+        private void ApplyWallUniforms()
+        {
+            bool active = Settings.WallsActive;
+            _material.SetFloat(s_UseWalls, active ? 1f : 0f);
+            _material.SetTexture(s_WallTex, active ? Settings.wallMapAsset : Texture2D.blackTexture);
+            _material.SetFloat(s_WallBounce, Settings.wallBounce);
+            _material.SetFloat(s_WallPileUp, Settings.wallPileUp);
+            _material.SetFloat(s_WallClimbHeight, Settings.WallClimbActive ? Settings.wallClimbHeight : 0f);
+            _material.SetFloat(s_WallClimbWidth, Settings.wallClimbWidth);
+            if (!active) return;
+
+            Vector2 size = Vector2.Max(Settings.wallWorldMax - Settings.wallWorldMin, new Vector2(1f, 1f));
+            float texel = size.x / Mathf.Max(Settings.wallMapAsset.width, 1);
+            float cell = (_activeWorldMax.x - _activeWorldMin.x) / Mathf.Clamp(Settings.velocityResolution, 64, 256);
+            float inflate = Mathf.Clamp(cell * 0.55f - texel * 0.5f, 0f, 0.5f);
+            _material.SetVector(s_WallRect, new Vector4(Settings.wallWorldMin.x, Settings.wallWorldMin.y, 1f / size.x, 1f / size.y));
+            _material.SetVector(s_WallDecode, new Vector4(FogSimulationSettings.WallMapRange, FogSimulationSettings.WallMapHeight, inflate, 0f));
         }
         #endregion
 
