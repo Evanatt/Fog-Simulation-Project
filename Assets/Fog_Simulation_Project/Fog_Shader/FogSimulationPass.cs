@@ -29,6 +29,20 @@ namespace FogSimulation
         private static readonly int s_FogHalfTex = Shader.PropertyToID("_FogHalfTex");
         private static readonly int s_FogNoiseTex = Shader.PropertyToID("_FogNoiseTex");
         private static readonly int s_FogCurveTex = Shader.PropertyToID("_FogCurveTex");
+        private static readonly int s_DivergenceTex = Shader.PropertyToID("_DivergenceTex");
+        private static readonly int s_ShapeNearTex = Shader.PropertyToID("_ShapeNearTex");
+        private static readonly int s_ShapeFarTex = Shader.PropertyToID("_ShapeFarTex");
+        private static readonly int s_ShapeFarRect = Shader.PropertyToID("_ShapeFarRect");
+        private static readonly int s_ShapeUseSim = Shader.PropertyToID("_ShapeUseSim");
+        private static readonly int s_PressureRetention = Shader.PropertyToID("_PressureRetention");
+        private static readonly int s_WindToUV = Shader.PropertyToID("_WindToUV");
+        private static readonly int s_FluidDamping = Shader.PropertyToID("_FluidDamping");
+        private static readonly int s_AmbientEddies = Shader.PropertyToID("_AmbientEddies");
+        private static readonly int s_EddyTime = Shader.PropertyToID("_EddyTime");
+        private static readonly int s_TurbulenceScroll = Shader.PropertyToID("_TurbulenceScroll");
+        private static readonly int s_BillowStrength = Shader.PropertyToID("_BillowStrength");
+        private static readonly int s_DensityTexel = Shader.PropertyToID("_DensityTexel");
+        private static readonly int s_UpperTexel = Shader.PropertyToID("_UpperTexel");
         private static readonly int s_SourcePressure = Shader.PropertyToID("_SourcePressure");
 
         private static readonly int s_TimeFog = Shader.PropertyToID("_Time_Fog");
@@ -157,6 +171,7 @@ namespace FogSimulation
             public Material material;
             public int iterations;
             public bool bakeZones;
+            public bool bakeField;
             public bool bakePaintSmooth;
             public bool useDualLayer;
             public TextureHandle vSrc;
@@ -170,6 +185,7 @@ namespace FogSimulation
             public TextureHandle zoneMap;
             public TextureHandle fieldMap;
             public TextureHandle paintSmooth;
+            public TextureHandle divergence;
             public Vector4 bakeMin;
             public Vector4 bakeMax;
             public Vector4 simDelta;
@@ -179,13 +195,24 @@ namespace FogSimulation
         private class CompositePassData
         {
             public Material material;
-            public TextureHandle densityTex;
-            public TextureHandle upperTex;
+            public TextureHandle shapeNear;
+            public TextureHandle shapeFar;
             public TextureHandle depthTex;
             public TextureHandle zoneMap;
             public TextureHandle zoneFar;
-            public TextureHandle fieldMap;
             public Texture paintTex;
+        }
+
+        private class ShapePassData
+        {
+            public Material material;
+            public bool useSim;
+            public TextureHandle densityTex;
+            public TextureHandle upperTex;
+            public TextureHandle zoneMap;
+            public TextureHandle fieldMap;
+            public Vector4 bakeMin;
+            public Vector4 bakeMax;
         }
 
         private class ZoneFarPassData
@@ -273,6 +300,10 @@ namespace FogSimulation
 
             _material.SetFloat(s_HeightFromDensity, Settings.heightFromDensity);
             _material.SetFloat(s_MaxFogStep, Settings.maxFogStep);
+            _material.SetFloat(s_BillowStrength, Settings.billowStrength);
+            _material.SetFloat(s_FogThreshold, Settings.fogThreshold);
+            _material.SetFloat(s_CurlStrength, Settings.curlStrength);
+            _material.SetTexture(s_FogNoiseTex, Settings.noiseTexture != null ? Settings.noiseTexture : Texture2D.whiteTexture);
             _material.SetFloat(s_UseNoiseTex, Settings.noiseTexture != null ? 1f : 0f);
             _material.SetFloat(s_DivergenceStrength, Settings.divergenceStrength);
             _material.SetInt(s_DebugMode, Settings.debugMode);
@@ -293,14 +324,14 @@ namespace FogSimulation
             if (!resourcesData.activeColorTexture.IsValid()) return;
 
             EnsureRenderTextures(Mathf.RoundToInt(Settings.simulationAreaSize));
-            if (_densityHandleA == null || _velocityHandleA == null || _zoneMapHandle == null || _zoneFieldHandle == null || _zoneFarHandle == null) return;
+            if (_densityHandleA == null || _velocityHandleA == null || _zoneMapHandle == null || _zoneFieldHandle == null || _zoneFarHandle == null || _shapeNearHandle == null || _shapeFarHandle == null || _divergenceHandle == null) return;
 
-            float minInterval = 0.008f;
+            float minInterval = 0.92f / Mathf.Clamp(Settings.simulationRate, 20, 120);
             if (Settings.adaptiveSimulation)
             {
                 float frameMs = Time.unscaledDeltaTime * 1000f;
-                if (frameMs > Settings.frameBudgetMs * 1.35f) minInterval = 0.033f;
-                else if (frameMs > Settings.frameBudgetMs) minInterval = 0.020f;
+                if (frameMs > Settings.frameBudgetMs * 1.6f) minInterval = Mathf.Max(minInterval, 0.030f);
+                else if (frameMs > Settings.frameBudgetMs * 1.2f) minInterval = Mathf.Max(minInterval, 0.020f);
             }
 
             float now = Time.realtimeSinceStartup;
@@ -349,12 +380,17 @@ namespace FogSimulation
                 TextureHandle uSrc = renderGraph.ImportTexture(uSrcRT);
                 TextureHandle uDst = renderGraph.ImportTexture(uDstRT);
                 TextureHandle paintSmoothTex = paintSmoothHandle;
+                TextureHandle divergence = renderGraph.ImportTexture(_divergenceHandle);
+                bool zonesChanged = _zoneHash != _bakedZoneHash;
+                _bakedZoneHash = _zoneHash;
 
                 using (var b = renderGraph.AddUnsafePass<SimStepPassData>("Fog Simulation Step", out var pds, profilingSampler))
                 {
                     pds.material = _material;
                     pds.iterations = iterations;
-                    pds.bakeZones = Settings.useZones;
+                    pds.bakeZones = Settings.useZones && zonesChanged;
+                    pds.bakeField = zonesChanged;
+                    pds.divergence = divergence;
                     pds.bakePaintSmooth = needsPaintSmooth && useSmoothPaintHandle;
                     pds.useDualLayer = Settings.useDualLayer;
                     pds.vSrc = vSrc;
@@ -379,6 +415,7 @@ namespace FogSimulation
                     {
                         b.UseTexture(pIn, AccessFlags.ReadWrite);
                         b.UseTexture(pOut, AccessFlags.ReadWrite);
+                        b.UseTexture(divergence, AccessFlags.ReadWrite);
                     }
                     b.UseTexture(dSrc, AccessFlags.Read);
                     b.UseTexture(dDst, AccessFlags.Write);
@@ -401,11 +438,14 @@ namespace FogSimulation
                             rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 7, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
                         }
 
-                        rg.cmd.SetRenderTarget(d.fieldMap);
-                        s_SharedPropertyBlock.Clear();
-                        s_SharedPropertyBlock.SetVector(s_BakeWorldMin, d.bakeMin);
-                        s_SharedPropertyBlock.SetVector(s_BakeWorldMax, d.bakeMax);
-                        rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 8, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
+                        if (d.bakeField)
+                        {
+                            rg.cmd.SetRenderTarget(d.fieldMap);
+                            s_SharedPropertyBlock.Clear();
+                            s_SharedPropertyBlock.SetVector(s_BakeWorldMin, d.bakeMin);
+                            s_SharedPropertyBlock.SetVector(s_BakeWorldMax, d.bakeMax);
+                            rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 8, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
+                        }
 
                         if (d.bakePaintSmooth)
                         {
@@ -425,16 +465,22 @@ namespace FogSimulation
 
                         if (d.iterations > 0)
                         {
+                            rg.cmd.SetRenderTarget(d.divergence);
+                            s_SharedPropertyBlock.Clear();
+                            s_SharedPropertyBlock.SetTexture(s_VelocityBuffer, d.vDst);
+                            s_SharedPropertyBlock.SetTexture(s_ZoneFieldTex, d.fieldMap);
+                            rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 11, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
+
                             TextureHandle curIn = d.pIn;
                             TextureHandle curOut = d.pOut;
                             for (int i = 0; i < d.iterations; i++)
                             {
                                 rg.cmd.SetRenderTarget(curOut);
                                 s_SharedPropertyBlock.Clear();
-                                s_SharedPropertyBlock.SetTexture(s_VelocityBuffer, d.vDst);
+                                s_SharedPropertyBlock.SetTexture(s_DivergenceTex, d.divergence);
                                 s_SharedPropertyBlock.SetTexture(s_SourcePressure, curIn);
-                                s_SharedPropertyBlock.SetTexture(s_ZoneFieldTex, d.fieldMap);
                                 s_SharedPropertyBlock.SetVector(s_SimDeltaUV, i == 0 ? d.simDelta : Vector4.zero);
+                                s_SharedPropertyBlock.SetFloat(s_PressureRetention, i == 0 ? 0.8f : 1f);
                                 rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 2, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
                                 (curIn, curOut) = (curOut, curIn);
                             }
@@ -443,6 +489,7 @@ namespace FogSimulation
                             s_SharedPropertyBlock.Clear();
                             s_SharedPropertyBlock.SetTexture(s_VelocityBuffer, d.vDst);
                             s_SharedPropertyBlock.SetTexture(s_SourcePressure, curIn);
+                            s_SharedPropertyBlock.SetTexture(s_DivergenceTex, d.divergence);
                             s_SharedPropertyBlock.SetTexture(s_ZoneFieldTex, d.fieldMap);
                             rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 3, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
                             finalVel = d.vSrc;
@@ -473,6 +520,7 @@ namespace FogSimulation
                 _lastUpperHandle = uDstRT;
                 densityForComposite = dDst;
                 upperForComposite = uDst;
+                _shapeDirty = true;
             }
             else
             {
@@ -482,25 +530,75 @@ namespace FogSimulation
 
             UpdateCompositeUniforms();
 
-            if (Settings.useZones)
-            {
-                UpdateZoneFarWindow(cameraData.camera);
-                using (var b = renderGraph.AddRasterRenderPass<ZoneFarPassData>("Fog Zone Far Map", out var pdz, profilingSampler))
-                {
-                    pdz.material = _material;
-                    pdz.bakeMin = _zoneFarMin;
-                    pdz.bakeMax = _zoneFarMax;
-                    b.SetRenderAttachment(zoneFarHandle, 0, AccessFlags.Write);
+            TextureHandle shapeNearHandle = renderGraph.ImportTexture(_shapeNearHandle);
+            TextureHandle shapeFarHandle = renderGraph.ImportTexture(_shapeFarHandle);
+            bool bakeFar = (_shapeDirty && ++_farBakeSteps >= FAR_BAKE_INTERVAL) || _farBakeCamera != cameraData.camera;
 
-                    b.SetRenderFunc(static (ZoneFarPassData d, RasterGraphContext rg) =>
-                    {
-                        s_SharedPropertyBlock.Clear();
-                        s_SharedPropertyBlock.SetVector(s_BakeWorldMin, d.bakeMin);
-                        s_SharedPropertyBlock.SetVector(s_BakeWorldMax, d.bakeMax);
-                        rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 7, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
-                    });
+            if (_shapeDirty)
+            {
+                using (var b = renderGraph.AddRasterRenderPass<ShapePassData>("Fog Shape Near", out var pdp, profilingSampler))
+                {
+                    pdp.material = _material;
+                    pdp.useSim = true;
+                    pdp.densityTex = densityForComposite;
+                    pdp.upperTex = upperForComposite;
+                    pdp.zoneMap = zoneMapHandle;
+                    pdp.fieldMap = fieldMapHandle;
+                    pdp.bakeMin = _activeWorldMin;
+                    pdp.bakeMax = _activeWorldMax;
+                    b.UseTexture(densityForComposite, AccessFlags.Read);
+                    b.UseTexture(upperForComposite, AccessFlags.Read);
+                    b.UseTexture(zoneMapHandle, AccessFlags.Read);
+                    b.UseTexture(fieldMapHandle, AccessFlags.Read);
+                    b.SetRenderAttachment(shapeNearHandle, 0, AccessFlags.Write);
+                    b.SetRenderFunc(static (ShapePassData d, RasterGraphContext rg) => DrawShape(d, rg.cmd));
                 }
             }
+
+            if (bakeFar)
+            {
+                _farBakeSteps = 0;
+                UpdateShapeFarWindow(cameraData.camera);
+                if (Settings.useZones)
+                {
+                    using (var b = renderGraph.AddRasterRenderPass<ZoneFarPassData>("Fog Zone Far Map", out var pdz, profilingSampler))
+                    {
+                        pdz.material = _material;
+                        pdz.bakeMin = _zoneFarMin;
+                        pdz.bakeMax = _zoneFarMax;
+                        b.SetRenderAttachment(zoneFarHandle, 0, AccessFlags.Write);
+
+                        b.SetRenderFunc(static (ZoneFarPassData d, RasterGraphContext rg) =>
+                        {
+                            s_SharedPropertyBlock.Clear();
+                            s_SharedPropertyBlock.SetVector(s_BakeWorldMin, d.bakeMin);
+                            s_SharedPropertyBlock.SetVector(s_BakeWorldMax, d.bakeMax);
+                            rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 7, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
+                        });
+                    }
+                }
+
+                using (var b = renderGraph.AddRasterRenderPass<ShapePassData>("Fog Shape Far", out var pdp, profilingSampler))
+                {
+                    pdp.material = _material;
+                    pdp.useSim = false;
+                    pdp.densityTex = densityForComposite;
+                    pdp.upperTex = upperForComposite;
+                    pdp.zoneMap = zoneFarHandle;
+                    pdp.fieldMap = fieldMapHandle;
+                    pdp.bakeMin = _shapeFarMin;
+                    pdp.bakeMax = _shapeFarMax;
+                    b.UseTexture(densityForComposite, AccessFlags.Read);
+                    b.UseTexture(upperForComposite, AccessFlags.Read);
+                    b.UseTexture(zoneFarHandle, AccessFlags.Read);
+                    b.UseTexture(fieldMapHandle, AccessFlags.Read);
+                    b.SetRenderAttachment(shapeFarHandle, 0, AccessFlags.Write);
+                    b.SetRenderFunc(static (ShapePassData d, RasterGraphContext rg) => DrawShape(d, rg.cmd));
+                }
+            }
+
+            _shapeDirty = false;
+            _farBakeCamera = cameraData.camera;
 
             Texture activePaintTex = GetActivePaintTexture();
             _material.SetTexture(s_PaintMaskTex, activePaintTex);
@@ -531,18 +629,16 @@ namespace FogSimulation
                 using (var b = renderGraph.AddRasterRenderPass<CompositePassData>("Fog Composite HalfRes", out var pdc, profilingSampler))
                 {
                     pdc.material = _material;
-                    pdc.densityTex = densityForComposite;
-                    pdc.upperTex = upperForComposite;
+                    pdc.shapeNear = shapeNearHandle;
+                    pdc.shapeFar = shapeFarHandle;
                     pdc.depthTex = resourcesData.cameraDepthTexture;
                     pdc.zoneMap = zoneMapHandle;
                     pdc.zoneFar = zoneFarHandle;
-                    pdc.fieldMap = fieldMapHandle;
                     pdc.paintTex = activePaintTex;
 
-                    b.UseTexture(densityForComposite, AccessFlags.Read);
-                    b.UseTexture(upperForComposite, AccessFlags.Read);
+                    b.UseTexture(shapeNearHandle, AccessFlags.Read);
+                    b.UseTexture(shapeFarHandle, AccessFlags.Read);
                     b.UseTexture(zoneMapHandle, AccessFlags.Read);
-                    b.UseTexture(fieldMapHandle, AccessFlags.Read);
                     b.UseTexture(zoneFarHandle, AccessFlags.Read);
                     if (useSmoothPaintHandle)
                         b.UseTexture(paintSmoothHandle, AccessFlags.Read);
@@ -555,11 +651,10 @@ namespace FogSimulation
                     {
                         rg.cmd.SetGlobalTexture(s_CameraDepthTexture, d.depthTex);
                         s_SharedPropertyBlock.Clear();
-                        s_SharedPropertyBlock.SetTexture(s_DensityBuffer, d.densityTex);
-                        s_SharedPropertyBlock.SetTexture(s_DensityUpper, d.upperTex);
+                        s_SharedPropertyBlock.SetTexture(s_ShapeNearTex, d.shapeNear);
+                        s_SharedPropertyBlock.SetTexture(s_ShapeFarTex, d.shapeFar);
                         s_SharedPropertyBlock.SetTexture(s_ZoneMapTex, d.zoneMap);
                         s_SharedPropertyBlock.SetTexture(s_ZoneFarTex, d.zoneFar);
-                        s_SharedPropertyBlock.SetTexture(s_ZoneFieldTex, d.fieldMap);
                         s_SharedPropertyBlock.SetTexture(s_PaintMaskTex, d.paintTex);
                         rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 1, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
                     });
@@ -616,18 +711,16 @@ namespace FogSimulation
                 using (var b = renderGraph.AddRasterRenderPass<CompositePassData>("Fog Composite", out var pdc, profilingSampler))
                 {
                     pdc.material = _material;
-                    pdc.densityTex = densityForComposite;
-                    pdc.upperTex = upperForComposite;
+                    pdc.shapeNear = shapeNearHandle;
+                    pdc.shapeFar = shapeFarHandle;
                     pdc.depthTex = resourcesData.cameraDepthTexture;
                     pdc.zoneMap = zoneMapHandle;
                     pdc.zoneFar = zoneFarHandle;
-                    pdc.fieldMap = fieldMapHandle;
                     pdc.paintTex = activePaintTex;
 
-                    b.UseTexture(densityForComposite, AccessFlags.Read);
-                    b.UseTexture(upperForComposite, AccessFlags.Read);
+                    b.UseTexture(shapeNearHandle, AccessFlags.Read);
+                    b.UseTexture(shapeFarHandle, AccessFlags.Read);
                     b.UseTexture(zoneMapHandle, AccessFlags.Read);
-                    b.UseTexture(fieldMapHandle, AccessFlags.Read);
                     b.UseTexture(zoneFarHandle, AccessFlags.Read);
                     if (useSmoothPaintHandle)
                         b.UseTexture(paintSmoothHandle, AccessFlags.Read);
@@ -640,16 +733,28 @@ namespace FogSimulation
                     {
                         rg.cmd.SetGlobalTexture(s_CameraDepthTexture, d.depthTex);
                         s_SharedPropertyBlock.Clear();
-                        s_SharedPropertyBlock.SetTexture(s_DensityBuffer, d.densityTex);
-                        s_SharedPropertyBlock.SetTexture(s_DensityUpper, d.upperTex);
+                        s_SharedPropertyBlock.SetTexture(s_ShapeNearTex, d.shapeNear);
+                        s_SharedPropertyBlock.SetTexture(s_ShapeFarTex, d.shapeFar);
                         s_SharedPropertyBlock.SetTexture(s_ZoneMapTex, d.zoneMap);
                         s_SharedPropertyBlock.SetTexture(s_ZoneFarTex, d.zoneFar);
-                        s_SharedPropertyBlock.SetTexture(s_ZoneFieldTex, d.fieldMap);
                         s_SharedPropertyBlock.SetTexture(s_PaintMaskTex, d.paintTex);
                         rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 1, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
                     });
                 }
             }
+        }
+
+        private static void DrawShape(ShapePassData d, RasterCommandBuffer cmd)
+        {
+            s_SharedPropertyBlock.Clear();
+            s_SharedPropertyBlock.SetFloat(s_ShapeUseSim, d.useSim ? 1f : 0f);
+            s_SharedPropertyBlock.SetVector(s_BakeWorldMin, d.bakeMin);
+            s_SharedPropertyBlock.SetVector(s_BakeWorldMax, d.bakeMax);
+            s_SharedPropertyBlock.SetTexture(s_DensityBuffer, d.densityTex);
+            s_SharedPropertyBlock.SetTexture(s_DensityUpper, d.upperTex);
+            s_SharedPropertyBlock.SetTexture(s_ZoneMapTex, d.zoneMap);
+            s_SharedPropertyBlock.SetTexture(s_ZoneFieldTex, d.fieldMap);
+            cmd.DrawProcedural(Matrix4x4.identity, d.material, 12, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
         }
         #endregion
     }

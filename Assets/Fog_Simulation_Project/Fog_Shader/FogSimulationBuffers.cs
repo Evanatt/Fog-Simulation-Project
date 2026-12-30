@@ -23,6 +23,9 @@ namespace FogSimulation
         private RTHandle _zoneFarHandle;
         private RTHandle _zoneFieldHandle;
         private RTHandle _paintSmoothHandle;
+        private RTHandle _divergenceHandle;
+        private RTHandle _shapeNearHandle;
+        private RTHandle _shapeFarHandle;
 
         private RTHandle _lastDensityHandle;
         private RTHandle _lastVelocityHandle;
@@ -40,6 +43,7 @@ namespace FogSimulation
         #region CurveAndPaintCache
         private Texture2D _fogCurveLUT;
         private readonly Color32[] _lutPixels = new Color32[256];
+        private int _curveHash;
         private Texture2D _lastPaintAsset;
         private float _lastPaintSmoothRadius = -1f;
         private static bool s_PaintSmoothDirty = true;
@@ -47,6 +51,8 @@ namespace FogSimulation
 
         #region Constants
         private const int ZONE_MAP_RES = 512;
+        private const int MAX_FLUID_RES = 768;
+        private const int SHAPE_FAR_RES = 512;
         #endregion
 
         #region PublicPreviewAccessors
@@ -67,7 +73,8 @@ namespace FogSimulation
         #region CurveLUT
         private void EnsureCurveLUT()
         {
-            if (_fogCurveLUT == null)
+            bool created = _fogCurveLUT == null;
+            if (created)
             {
                 _fogCurveLUT = new Texture2D(256, 1, TextureFormat.R8, false)
                 {
@@ -77,31 +84,50 @@ namespace FogSimulation
                 };
             }
 
-            if (Settings.fogDensityCurve == null) return;
+            _material.SetTexture(s_FogCurveTex, _fogCurveLUT);
+            int hash = HashCurve(Settings.fogDensityCurve);
+            if (!created && hash == _curveHash) return;
+            _curveHash = hash;
 
             for (int i = 0; i < 256; i++)
             {
-                float v = Mathf.Clamp01(Settings.fogDensityCurve.Evaluate(i / 255f));
+                float v = Settings.fogDensityCurve != null ? Mathf.Clamp01(Settings.fogDensityCurve.Evaluate(i / 255f)) : i / 255f;
                 byte b = (byte)(v * 255f);
                 _lutPixels[i] = new Color32(b, b, b, 255);
             }
 
             _fogCurveLUT.SetPixels32(_lutPixels);
             _fogCurveLUT.Apply(false, false);
-            _material.SetTexture(s_FogCurveTex, _fogCurveLUT);
+        }
+
+        private static int HashCurve(AnimationCurve curve)
+        {
+            if (curve == null) return 0;
+            int hash = 17 + curve.length;
+            for (int i = 0; i < curve.length; i++)
+            {
+                Keyframe key = curve[i];
+                hash = hash * 31 + key.time.GetHashCode();
+                hash = hash * 31 + key.value.GetHashCode();
+                hash = hash * 31 + key.inTangent.GetHashCode();
+                hash = hash * 31 + key.outTangent.GetHashCode();
+                hash = hash * 31 + key.inWeight.GetHashCode();
+                hash = hash * 31 + key.outWeight.GetHashCode();
+            }
+            return hash;
         }
         #endregion
 
         #region RenderTextureAllocation
         public void EnsureRenderTextures(int areaSize)
         {
-            int densRes = Mathf.Clamp(Mathf.RoundToInt(areaSize * Settings.texelsPerMeter), 128, 1024);
+            int densRes = Mathf.Clamp(Mathf.RoundToInt(areaSize * Settings.texelsPerMeter), 128, MAX_FLUID_RES);
             int velRes = Mathf.Clamp(Settings.velocityResolution, 64, 256);
 
             bool reallocDens = _densityHandleA == null || _densityHandleA.rt == null || _densityHandleA.rt.width != densRes;
             bool reallocVel = _velocityHandleA == null || _velocityHandleA.rt == null || _velocityHandleA.rt.width != velRes;
             bool reallocZone = _zoneMapHandle == null || _zoneMapHandle.rt == null || _zoneMapHandle.rt.width != ZONE_MAP_RES;
-            bool reallocField = _zoneFieldHandle == null || _zoneFieldHandle.rt == null || _zoneFarHandle == null || _zoneFarHandle.rt == null;
+            bool reallocField = _zoneFieldHandle == null || _zoneFieldHandle.rt == null || _zoneFarHandle == null || _zoneFarHandle.rt == null || _shapeFarHandle == null || _shapeFarHandle.rt == null;
 
             if (!reallocDens && !reallocVel && !reallocZone && !reallocField) return;
 
@@ -111,6 +137,10 @@ namespace FogSimulation
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _densityHandleA, dDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogDensity_A");
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _densityHandleB, dDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogDensity_B");
+
+                var sDesc = new RenderTextureDescriptor(densRes, densRes, GraphicsFormat.R8G8B8A8_UNorm, GraphicsFormat.None)
+                { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _shapeNearHandle, sDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogShapeNear");
 
                 int upRes = Mathf.Clamp(densRes / 2, 128, 512);
                 var uDesc = new RenderTextureDescriptor(upRes, upRes, GraphicsFormat.R16_SFloat, GraphicsFormat.None)
@@ -125,6 +155,7 @@ namespace FogSimulation
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _velocityHandleA, vDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogVelocity_A");
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _velocityHandleB, vDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogVelocity_B");
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _divergenceHandle, vDesc, FilterMode.Point, TextureWrapMode.Clamp, name: "FogDivergence");
 
                 var pDesc = new RenderTextureDescriptor(velRes, velRes, GraphicsFormat.R16_SFloat, GraphicsFormat.None)
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
@@ -145,7 +176,15 @@ namespace FogSimulation
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneFieldHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneField");
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneFarHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneFar");
+
+                var farDesc = new RenderTextureDescriptor(SHAPE_FAR_RES, SHAPE_FAR_RES, GraphicsFormat.R8G8B8A8_UNorm, GraphicsFormat.None)
+                { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _shapeFarHandle, farDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogShapeFar");
             }
+
+            _bakedZoneHash = 0;
+            _shapeDirty = true;
+            _farBakeCamera = null;
 
             var initCmd = CommandBufferPool.Get("FogRTInit");
             if (reallocDens)
@@ -246,6 +285,9 @@ namespace FogSimulation
             _zoneFarHandle?.Release();
             _zoneFieldHandle?.Release();
             _paintSmoothHandle?.Release();
+            _divergenceHandle?.Release();
+            _shapeNearHandle?.Release();
+            _shapeFarHandle?.Release();
 
             _densityHandleA = _densityHandleB = null;
             _velocityHandleA = _velocityHandleB = null;
@@ -255,6 +297,9 @@ namespace FogSimulation
             _zoneFarHandle = null;
             _zoneFieldHandle = null;
             _paintSmoothHandle = null;
+            _divergenceHandle = null;
+            _shapeNearHandle = null;
+            _shapeFarHandle = null;
 
             _lastDensityHandle = _lastVelocityHandle = _lastPressureHandle = _lastUpperHandle = null;
 

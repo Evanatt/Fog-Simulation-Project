@@ -15,6 +15,7 @@ namespace FogSimulation
         #region Internal
         private FogSimulationPass _pass;
         private Material _material;
+        private static int s_AppliedFrameLimit;
         #endregion
 
         #region PublicAccessors
@@ -54,6 +55,7 @@ namespace FogSimulation
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
+            UpdateFrameLimit();
             if (_pass == null || _material == null) return;
             if (!settings.enabled) return;
             if (!Application.isPlaying && !settings.simulateInEditMode) return;
@@ -74,8 +76,27 @@ namespace FogSimulation
             renderer.EnqueuePass(_pass);
         }
 
+        private void UpdateFrameLimit()
+        {
+            int limit = Application.isPlaying && settings.enabled ? settings.playModeFrameLimit : 0;
+            if (limit == s_AppliedFrameLimit) return;
+
+            bool ownsLimit = s_AppliedFrameLimit > 0 && Application.targetFrameRate == s_AppliedFrameLimit;
+            if (Application.targetFrameRate > 0 && !ownsLimit)
+            {
+                s_AppliedFrameLimit = limit;
+                return;
+            }
+
+            Application.targetFrameRate = limit > 0 ? limit : -1;
+            s_AppliedFrameLimit = limit;
+        }
+
         protected override void Dispose(bool disposing)
         {
+            if (s_AppliedFrameLimit > 0 && Application.targetFrameRate == s_AppliedFrameLimit)
+                Application.targetFrameRate = -1;
+            s_AppliedFrameLimit = 0;
             _pass?.ReleaseRenderTextures();
             CoreUtils.Destroy(_material);
         }

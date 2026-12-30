@@ -100,10 +100,11 @@ namespace FogSimulation.Editor
 
             DrawSection("Simulation", ref _showSimulation, () =>
             {
-                s.simulationResolution = EditorGUILayout.IntSlider("Resolution", s.simulationResolution, 128, 512);
                 s.curlStrength = EditorGUILayout.Slider("Curl Strength", s.curlStrength, 0f, 3f);
                 s.trailRecoveryRate = EditorGUILayout.Slider("Trail Recovery", s.trailRecoveryRate, 0.02f, 2f);
                 s.noiseDistortion = EditorGUILayout.Slider("Fluid Distortion", s.noiseDistortion, 0f, 1f);
+                s.fluidPersistence = EditorGUILayout.Slider("Fluid Persistence", s.fluidPersistence, 0f, 1f);
+                s.ambientEddies = EditorGUILayout.Slider("Ambient Eddies", s.ambientEddies, 0f, 3f);
             }, feature);
 
             DrawSection("Noise Texture", ref _showNoise, () =>
@@ -111,6 +112,8 @@ namespace FogSimulation.Editor
                 s.noiseTexture = (Texture2D)EditorGUILayout.ObjectField("Seamless Noise Tex", s.noiseTexture, typeof(Texture2D), false);
                 s.noiseScale = EditorGUILayout.Slider("Noise Scale", s.noiseScale, 0.5f, 10f);
                 s.noiseTiling = EditorGUILayout.Slider("Noise Tiling", s.noiseTiling, 0.5f, 10f);
+                s.billowStrength = EditorGUILayout.Slider("Billow Strength", s.billowStrength, 0f, 1f);
+                s.turbulenceSpeed = EditorGUILayout.Slider("Turbulence Speed", s.turbulenceSpeed, 0f, 3f);
                 EditorGUILayout.HelpBox("No texture? The system uses procedural FBM automatically.", MessageType.Info);
             }, feature);
 
@@ -124,7 +127,7 @@ namespace FogSimulation.Editor
             {
                 s.fogColor = EditorGUILayout.ColorField(new GUIContent("Fog Color (HDR)"), s.fogColor, true, false, true);
                 s.fogDensity = EditorGUILayout.Slider("Density", s.fogDensity, 0f, 2.5f);
-                s.fogThreshold = EditorGUILayout.Slider("Threshold", s.fogThreshold, 0f, 0.9f);
+                s.fogThreshold = EditorGUILayout.Slider("Clearings (Threshold)", s.fogThreshold, 0f, 0.9f);
                 s.fogContrast = EditorGUILayout.Slider("Contrast", s.fogContrast, 0.1f, 10f);
                 s.windowFadeContrast = EditorGUILayout.Slider("Window Fade Contrast", s.windowFadeContrast, 0.1f, 10f);
                 s.fogSoftEdge = EditorGUILayout.Slider("Soft Edge", s.fogSoftEdge, 0.05f, 1f);
@@ -215,6 +218,8 @@ namespace FogSimulation.Editor
 
             DrawSection("Optimization", ref _showOptimization, () =>
             {
+                s.playModeFrameLimit = EditorGUILayout.IntSlider("Play Mode FPS Limit (0 = off)", s.playModeFrameLimit, 0, 240);
+                s.simulationRate = EditorGUILayout.IntSlider("Simulation Rate (Hz)", s.simulationRate, 20, 120);
                 s.velocityResolution = EditorGUILayout.IntSlider("Vel/Pressure Res", s.velocityResolution, 64, 256);
                 s.viewportLookAhead = EditorGUILayout.Slider("Viewport Look-Ahead", s.viewportLookAhead, 0f, 0.5f);
                 s.useDistanceSampleLOD = EditorGUILayout.Toggle("Distance Sample LOD", s.useDistanceSampleLOD);

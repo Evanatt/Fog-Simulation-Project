@@ -92,16 +92,28 @@ float ComputeFogAlpha(float baseDensity, float heightFalloffMask,
     return 1.0 - exp(-opticalDepth);
 }
 
-float4 CatmullRomWeights(float t)
+float4 FogSampleCatmullRom(TEXTURE2D_PARAM(tex, texSampler), float2 uv, float4 texel)
 {
-    float t2 = t * t;
-    float t3 = t2 * t;
-    return float4(
-        -0.5 * t3 + t2 - 0.5 * t,
-         1.5 * t3 - 2.5 * t2 + 1.0,
-        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
-         0.5 * t3 - 0.5 * t2
-    );
+    float2 position = uv * texel.zw;
+    float2 center = floor(position - 0.5) + 0.5;
+    float2 f = position - center;
+    float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    float2 w3 = f * f * (-0.5 + 0.5 * f);
+    float2 w12 = w1 + w2;
+    float2 uv0 = (center - 1.0) * texel.xy;
+    float2 uv3 = (center + 2.0) * texel.xy;
+    float2 uv12 = (center + w2 / w12) * texel.xy;
+
+    float4 middle = SAMPLE_TEXTURE2D_LOD(tex, texSampler, uv12, 0);
+    float4 sum = middle * (w12.x * w12.y);
+    sum += SAMPLE_TEXTURE2D_LOD(tex, texSampler, float2(uv12.x, uv0.y), 0) * (w12.x * w0.y);
+    sum += SAMPLE_TEXTURE2D_LOD(tex, texSampler, float2(uv0.x, uv12.y), 0) * (w0.x * w12.y);
+    sum += SAMPLE_TEXTURE2D_LOD(tex, texSampler, float2(uv3.x, uv12.y), 0) * (w3.x * w12.y);
+    sum += SAMPLE_TEXTURE2D_LOD(tex, texSampler, float2(uv12.x, uv3.y), 0) * (w12.x * w3.y);
+    float weight = w12.x * w12.y + w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return sum / weight;
 }
 
 #endif

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 namespace FogSimulation
@@ -13,6 +14,7 @@ namespace FogSimulation
         #region ConstantsAndStructs
         private const int MAX_SPLATS = 24;
         private const int MAX_OBSTACLES = 24;
+        private const int FAR_BAKE_INTERVAL = 3;
         private const int MAX_ZONES = 32;
         private const int MAX_ZONE_SEGMENTS = 256;
         private const float NoFixedZone = 1e9f;
@@ -85,6 +87,16 @@ namespace FogSimulation
         private float _fixedZonesMaxY = -NoFixedZone;
         private Vector2 _windScroll;
         private float _lastWindTime = -1f;
+        private float _turbulenceScroll;
+        private float _eddyTime;
+        private int _zoneHash;
+        private int _obstacleCount;
+        private int _bakedZoneHash;
+        private bool _shapeDirty = true;
+        private Camera _farBakeCamera;
+        private int _farBakeSteps;
+        private Vector4 _shapeFarMin;
+        private Vector4 _shapeFarMax;
         private Vector4 _zoneFarMin;
         private Vector4 _zoneFarMax = new Vector4(1f, 1f, 0f, 0f);
 
@@ -141,7 +153,7 @@ namespace FogSimulation
             UpdateColliders(cam, areaSize);
 
             ApplySimulationUniforms(areaSize, dt);
-            ApplyAreaMaskUniforms();
+            _zoneHash = HashZoneInputs();
         }
 
         private void UpdateSimulationWindow(Vector2 focus)
@@ -426,6 +438,7 @@ namespace FogSimulation
             }
 
             int obstacleCount = Mathf.Min(_obstacleCandidates.Count, MAX_OBSTACLES);
+            _obstacleCount = obstacleCount;
             for (int i = 0; i < obstacleCount; i++)
             {
                 var c = _obstacleCandidates[i];
@@ -560,6 +573,61 @@ namespace FogSimulation
             }
         }
 
+        private int HashZoneInputs()
+        {
+            Vector2 windDir = ResolveGlobalWind(out float windSpeed);
+            int hash = 17;
+            hash = hash * 31 + _activeWorldMin.GetHashCode();
+            hash = hash * 31 + _activeWorldMax.GetHashCode();
+            hash = hash * 31 + windDir.GetHashCode();
+            hash = hash * 31 + windSpeed.GetHashCode();
+            hash = hash * 31 + Settings.fogFloorY.GetHashCode();
+            hash = hash * 31 + Settings.fogHeight.GetHashCode();
+            hash = hash * 31 + (Settings.useZones ? _activeZoneCount + 1 : 0);
+            int segments = 0;
+            for (int i = 0; i < _activeZoneCount; i++)
+            {
+                hash = hash * 31 + _zoneShape[i].GetHashCode();
+                hash = hash * 31 + _zoneExtent[i].GetHashCode();
+                hash = hash * 31 + _zoneHeights[i].GetHashCode();
+                hash = hash * 31 + _zoneWind[i].GetHashCode();
+                if (_zoneExtent[i].z > 2.5f)
+                    segments = Mathf.Max(segments, (int)(_zoneExtent[i].x + _zoneExtent[i].y + 0.5f));
+            }
+            for (int i = 0; i < segments; i++)
+                hash = hash * 31 + _zoneSegments[i].GetHashCode();
+
+            for (int i = 0; i < _obstacleCount; i++)
+                hash = hash * 31 + _obstaclePos[i].GetHashCode();
+            return hash == 0 ? 1 : hash;
+        }
+
+        private void UpdateShapeFarWindow(Camera cam)
+        {
+            if (Settings.useZones)
+            {
+                UpdateZoneFarWindow(cam);
+                _shapeFarMin = _zoneFarMin;
+                _shapeFarMax = _zoneFarMax;
+            }
+            else
+            {
+                const float snap = 8f;
+                float reach = (Settings.fogFarDistance > 0f ? Mathf.Min(Settings.fogFarDistance, 300f) : 300f) + snap;
+                Vector3 camPos = cam.transform.position;
+                float camX = Mathf.Round(camPos.x / snap) * snap;
+                float camZ = Mathf.Round(camPos.z / snap) * snap;
+                _shapeFarMin = new Vector4(camX - reach, camZ - reach, 0f, 0f);
+                _shapeFarMax = new Vector4(camX + reach, camZ + reach, 0f, 0f);
+            }
+
+            _material.SetVector(s_ShapeFarRect, new Vector4(
+                _shapeFarMin.x,
+                _shapeFarMin.y,
+                1f / Mathf.Max(_shapeFarMax.x - _shapeFarMin.x, 0.001f),
+                1f / Mathf.Max(_shapeFarMax.y - _shapeFarMin.y, 0.001f)));
+        }
+
         private void UpdateZoneFarWindow(Camera cam)
         {
             const float snap = 8f;
@@ -601,13 +669,17 @@ namespace FogSimulation
         #endregion
 
         #region WindScroll
+        private float WindMetersPerUnit => 1.6f / (Mathf.Max(Settings.noiseTiling, 0.1f) * (1f + Settings.noiseScale * 0.5f));
+
         private void AdvanceWindScroll()
         {
             float now = Application.isPlaying ? Time.time : Time.realtimeSinceStartup;
             float dt = _lastWindTime < 0f ? 0f : Mathf.Clamp(now - _lastWindTime, 0f, 0.1f);
             _lastWindTime = now;
 
-            float metersPerUnit = 1.6f / (Mathf.Max(Settings.noiseTiling, 0.1f) * (1f + Settings.noiseScale * 0.5f)) * dt;
+            float metersPerUnit = WindMetersPerUnit * dt;
+            _turbulenceScroll += Settings.turbulenceSpeed * 0.45f * dt;
+            _eddyTime += Settings.turbulenceSpeed * 0.12f * dt;
             Vector2 globalDir = ResolveGlobalWind(out float globalSpeed);
             _windScroll += globalDir * (globalSpeed * metersPerUnit);
 
@@ -621,6 +693,8 @@ namespace FogSimulation
                 _zoneScroll[i] = zone.WindScroll;
             }
 
+            _material.SetFloat(s_TurbulenceScroll, _turbulenceScroll);
+            _material.SetFloat(s_EddyTime, _eddyTime);
             _material.SetVector(s_WindScroll, _windScroll);
             _material.SetVectorArray(s_ZoneScroll, _zoneScroll);
         }
@@ -691,12 +765,10 @@ namespace FogSimulation
             _material.SetFloat(s_NoiseScale2, Settings.noiseScale * 2.3f);
             _material.SetFloat(s_NoiseTiling, Settings.noiseTiling);
             _material.SetFloat(s_NoiseDistortion, Settings.noiseDistortion);
-            _material.SetFloat(s_CurlStrength, Settings.curlStrength);
             _material.SetFloat(s_CurlEps, 0.01f);
             _material.SetFloat(s_DeltaTime, dt);
             _material.SetVector(s_SimDeltaUV, _simDeltaUV);
             _material.SetFloat(s_FogDensityGlobal, Settings.fogDensity * DensityMultiplier);
-            _material.SetTexture(s_FogNoiseTex, Settings.noiseTexture != null ? Settings.noiseTexture : Texture2D.whiteTexture);
             _material.SetVector(s_FogWorldMin, new Vector4(_activeWorldMin.x, _activeWorldMin.y, 0f, 0f));
             _material.SetVector(s_FogWorldMax, new Vector4(_activeWorldMax.x, _activeWorldMax.y, 0f, 0f));
             _material.SetFloat(s_FogFloor, Settings.fogFloorY);
@@ -704,10 +776,21 @@ namespace FogSimulation
 
             int velRes = Mathf.Clamp(Settings.velocityResolution, 64, 256);
             _material.SetFloat(s_InvVelRes, 1f / velRes);
+            _material.SetFloat(s_WindToUV, WindMetersPerUnit / areaSize.x);
+            _material.SetFloat(s_FluidDamping, Mathf.Lerp(2.8f, 0.35f, Settings.fluidPersistence));
+            _material.SetFloat(s_AmbientEddies, Settings.ambientEddies);
+            _material.SetVector(s_DensityTexel, TexelSize(_densityHandleA));
+            _material.SetVector(s_UpperTexel, TexelSize(_upperHandleA));
             _material.SetFloat(s_VorticityStrength, Settings.vorticityStrength);
             _material.SetFloat(s_ResetFrame, _resetPending ? 1f : 0f);
             _resetPending = false;
-            _material.SetFloat(s_FogThreshold, Settings.fogThreshold);
+        }
+
+        private static Vector4 TexelSize(RTHandle handle)
+        {
+            int width = handle.rt.width;
+            int height = handle.rt.height;
+            return new Vector4(1f / width, 1f / height, width, height);
         }
 
         private void ApplyAreaMaskUniforms()

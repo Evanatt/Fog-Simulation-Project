@@ -3,11 +3,11 @@
 
 #define FOG_FIELD_TEXEL (1.0 / 512.0)
 #define FOG_WALL_BOUNCE 0.35
-#define FOG_WIND_TO_UV 0.004
 
 TEXTURE2D(_ZoneFieldTex);
 SAMPLER(sampler_ZoneFieldTex);
 float2 _FogWorldMin, _FogWorldMax;
+float _WindToUV;
 
 float4 FogSampleField(float2 uv)
 {

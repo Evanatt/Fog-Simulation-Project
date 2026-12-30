@@ -40,6 +40,12 @@ namespace FogSimulation
         [Range(0f, 1f)]
         public float noiseDistortion = 0.45f;
 
+        [Range(0f, 1f)]
+        public float fluidPersistence = 0.6f;
+
+        [Range(0f, 3f)]
+        public float ambientEddies = 1f;
+
         [HideInInspector]
         public float dissipationRate = 0.02f;
         #endregion
@@ -53,6 +59,12 @@ namespace FogSimulation
 
         [Range(0.5f, 15f)]
         public float noiseTiling = 6.0f;
+
+        [Range(0f, 1f)]
+        public float billowStrength = 0.7f;
+
+        [Range(0f, 3f)]
+        public float turbulenceSpeed = 1f;
         #endregion
 
         #region Wind
@@ -193,6 +205,12 @@ namespace FogSimulation
 
         #region Optimization
         [Header("Optimization")]
+        [Range(0, 240)]
+        public int playModeFrameLimit = 60;
+
+        [Range(20, 120)]
+        public int simulationRate = 60;
+
         [Range(64, 256)]
         public int velocityResolution = 128;
 
