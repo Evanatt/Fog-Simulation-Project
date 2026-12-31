@@ -31,6 +31,7 @@ namespace FogSimulation
             LayerMask wallMask = target.wallMask;
             float wallMinHeight = target.wallMinHeight;
             float wallDetail = target.wallDetail;
+            float wallImpactSpeed = target.wallImpactSpeed;
             Texture2D wallMap = target.wallMapAsset;
             Vector2 wallMin = target.wallWorldMin;
             Vector2 wallMax = target.wallWorldMax;
@@ -42,6 +43,7 @@ namespace FogSimulation
             target.wallMask = wallMask;
             target.wallMinHeight = wallMinHeight;
             target.wallDetail = wallDetail;
+            target.wallImpactSpeed = wallImpactSpeed;
             target.wallMapAsset = wallMap;
             target.wallWorldMin = wallMin;
             target.wallWorldMax = wallMax;

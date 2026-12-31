@@ -22,4 +22,10 @@ float2 FogSampleWall(float2 worldXZ)
     return float2(lerp(100.0, dist, inside), raw.g * _WallDecode.y * inside);
 }
 
+float2 FogSampleWallMotion(float2 worldXZ)
+{
+    float2 uv = (worldXZ - _WallRect.xy) * _WallRect.zw;
+    return SAMPLE_TEXTURE2D_LOD(_WallTex, sampler_WallTex, saturate(uv), 0).ba * _WallDecode.w;
+}
+
 #endif

@@ -100,14 +100,22 @@ namespace FogSimulation
         private void OnCollisionEnter(Collision collision)
         {
             float impact = collision.relativeVelocity.magnitude;
+            Vector3 hitPos = transform.position;
+            bool sideways = false;
+            if (collision.contactCount > 0)
+            {
+                ContactPoint contact = collision.GetContact(0);
+                hitPos = contact.point;
+                sideways = Mathf.Abs(contact.normal.y) < 0.5f;
+                if (sideways) impact = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, contact.normal));
+            }
+
             if (impact >= MinImpactSpeed && Time.time - _lastSplatTime > 0.12f)
             {
                 _lastSplatTime = Time.time;
-                Vector3 hitPos = collision.contactCount > 0
-                    ? collision.GetContact(0).point
-                    : transform.position;
-                float normalized = Mathf.Clamp(impact / 6f, 0.4f, 2.0f);
-                FogController.TriggerSplat(hitPos, normalized);
+                FogSimulationFeature feature = FogSimulationFeature.Instance;
+                float fullSpeed = sideways && feature != null ? Mathf.Max(feature.settings.wallImpactSpeed, 0.1f) : 6f;
+                FogController.TriggerSplat(hitPos, Mathf.Clamp(impact / fullSpeed, sideways ? 0.1f : 0.4f, 2.0f));
             }
         }
     }

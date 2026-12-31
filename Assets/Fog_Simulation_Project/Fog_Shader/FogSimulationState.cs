@@ -15,6 +15,7 @@ namespace FogSimulation
         private const int MAX_SPLATS = 24;
         private const int MAX_OBSTACLES = 24;
         private const int MAX_FORCES = 16;
+        private const int MAX_MOVING_WALLS = 16;
         private const float LIFT_FADE_SECONDS = 10f;
         private const int FAR_BAKE_INTERVAL = 3;
         private const int MAX_ZONES = 32;
@@ -43,6 +44,9 @@ namespace FogSimulation
         private readonly Vector4[] _forcePos = new Vector4[MAX_FORCES];
         private readonly Vector4[] _forceShape = new Vector4[MAX_FORCES];
         private readonly Vector4[] _forcePower = new Vector4[MAX_FORCES];
+        private readonly Vector4[] _movingWallPos = new Vector4[MAX_MOVING_WALLS];
+        private readonly Vector4[] _movingWallSize = new Vector4[MAX_MOVING_WALLS];
+        private readonly Vector4[] _movingWallMotion = new Vector4[MAX_MOVING_WALLS];
         private readonly Vector4[] _zoneShape = new Vector4[MAX_ZONES];
         private readonly Vector4[] _zoneExtent = new Vector4[MAX_ZONES];
         private readonly Vector4[] _zoneHeights = new Vector4[MAX_ZONES];
@@ -57,6 +61,7 @@ namespace FogSimulation
         private readonly List<ColliderCandidate> _obstacleCandidates = new List<ColliderCandidate>(32);
         private readonly List<ColliderCandidate> _splatCandidates = new List<ColliderCandidate>(32);
         private readonly List<ColliderCandidate> _forceCandidates = new List<ColliderCandidate>(32);
+        private readonly List<ColliderCandidate> _movingWallCandidates = new List<ColliderCandidate>(16);
         private readonly List<ZoneCandidate> _zoneCandidates = new List<ZoneCandidate>(32);
 
         private static readonly Comparison<ColliderCandidate> s_CompareByDist = (a, b) => a.distSq.CompareTo(b.distSq);
@@ -77,6 +82,7 @@ namespace FogSimulation
         private Vector2 _playerVelUV;
         private Vector2 _lastAirMoveVelUV;
         private float _landingImpulse;
+        private float _impactStrength = 1f;
         private float _jumpWaveProgress = 1f;
         private Vector2 _jumpOriginUV = Vector2.one * 0.5f;
         private float _airTime;
@@ -103,6 +109,7 @@ namespace FogSimulation
         private Vector2 _wallClimbOrigin;
         private int _zoneHash;
         private int _obstacleCount;
+        private int _movingWallCount;
         private int _bakedZoneHash;
         private bool _shapeDirty = true;
         private Camera _farBakeCamera;
@@ -312,6 +319,7 @@ namespace FogSimulation
                 if (grounded && _wasAirborne)
                 {
                     _landingImpulse = 1.0f;
+                    _impactStrength = 1f;
                     _jumpWaveProgress = 0.0f;
                     _jumpOriginUV = playerUV;
                 }
@@ -364,6 +372,7 @@ namespace FogSimulation
                 if (!waveJustStarted && (_wasAirborne || collisionStrength > 0.6f))
                 {
                     _landingImpulse = Mathf.Max(_landingImpulse, collisionStrength);
+                    _impactStrength = Mathf.Min(collisionStrength, 1f);
                     _jumpWaveProgress = 0.0f;
                     WorldToFogUV(splatWorldPos, out _jumpOriginUV);
                 }
@@ -372,7 +381,7 @@ namespace FogSimulation
             if (_jumpWaveProgress < 1.0f)
             {
                 _jumpWaveProgress = Mathf.Min(1.0f, _jumpWaveProgress + dt * 1.85f);
-                _landingImpulse = Mathf.Pow(1.0f - _jumpWaveProgress, 1.35f);
+                _landingImpulse = Mathf.Pow(1.0f - _jumpWaveProgress, 1.35f) * _impactStrength;
             }
             else
             {
@@ -397,11 +406,17 @@ namespace FogSimulation
             _obstacleCandidates.Clear();
             _splatCandidates.Clear();
             _forceCandidates.Clear();
+            _movingWallCandidates.Clear();
 
             for (int i = 0; i < FogCollider.Active.Count; i++)
             {
                 FogCollider col = FogCollider.Active[i];
                 if (col == null || !col.isActiveAndEnabled) continue;
+                if (col.type == FogColliderType.MovingWall)
+                {
+                    AddMovingWall(col);
+                    continue;
+                }
                 Vector3 cPos = col.WorldPos;
                 GetFogHeightRange(cPos, out float fogMinY, out float fogMaxY);
                 if (!col.OverlapsFogHeight(fogMinY, fogMaxY)) continue;
@@ -472,9 +487,14 @@ namespace FogSimulation
             _material.SetInt(s_ObstacleCount, obstacleCount);
             _material.SetVectorArray(s_ObstaclePos, _obstaclePos);
             UploadForces();
+            UploadMovingWalls(areaSize);
         }
 
-        private float SplashHeight => Mathf.Max(Settings.WallClimbActive ? Settings.wallClimbHeight : 0f, _liftHold > 0f ? _liftHeight : 0f);
+        private bool WallsRunning => Settings.WallsActive || (Settings.enableWalls && _movingWallCount > 0);
+
+        private bool ClimbRunning => WallsRunning && Settings.enableWallClimb && Settings.wallClimbHeight > 0.01f;
+
+        private float SplashHeight => Mathf.Max(ClimbRunning ? Settings.wallClimbHeight : 0f, _liftHold > 0f ? _liftHeight : 0f);
 
         private void UploadForces()
         {
@@ -504,6 +524,75 @@ namespace FogSimulation
             _material.SetVectorArray(s_ForcePos, _forcePos);
             _material.SetVectorArray(s_ForceShape, _forceShape);
             _material.SetVectorArray(s_ForcePower, _forcePower);
+        }
+
+        private void AddMovingWall(FogCollider col)
+        {
+            if (!Settings.enableWalls || !col.GetWallBox(out Vector3 center, out _, out Vector3 half)) return;
+
+            float reach = new Vector2(half.x, half.z).magnitude + FogSimulationSettings.WallMapRange;
+            if (center.x + reach < _activeWorldMin.x || center.x - reach > _activeWorldMax.x) return;
+            if (center.z + reach < _activeWorldMin.y || center.z - reach > _activeWorldMax.y) return;
+
+            float dx = center.x - _simCenterXZ.x;
+            float dz = center.z - _simCenterXZ.y;
+            _movingWallCandidates.Add(new ColliderCandidate { distSq = dx * dx + dz * dz, col = col });
+        }
+
+        private void UploadMovingWalls(Vector2 areaSize)
+        {
+            if (_movingWallCandidates.Count > MAX_MOVING_WALLS) _movingWallCandidates.Sort(s_CompareByDist);
+
+            float thinnest = areaSize.x / Mathf.Clamp(Settings.velocityResolution, 64, 256) * 0.6f - WallInflate(areaSize.x);
+            int count = 0;
+            for (int i = 0; i < _movingWallCandidates.Count && count < MAX_MOVING_WALLS; i++)
+            {
+                FogCollider col = _movingWallCandidates[i].col;
+                if (!col.GetWallBox(out Vector3 center, out Vector2 axis, out Vector3 half)) continue;
+                if (!FindWallFloor(center, half, out float floor)) continue;
+
+                float passage = floor + Settings.wallMinHeight;
+                if (center.y - half.y > passage || center.y + half.y < passage) continue;
+
+                float top = Mathf.Clamp(center.y + half.y - floor, 0f, FogSimulationSettings.WallMapHeight);
+                _movingWallPos[count] = new Vector4(center.x, center.z, axis.x, axis.y);
+                _movingWallSize[count] = new Vector4(Mathf.Max(half.x, thinnest), Mathf.Max(half.z, thinnest), top, 0f);
+                _movingWallMotion[count] = col.WallMotion;
+                count++;
+            }
+
+            _movingWallCount = count;
+            _material.SetInt(s_MovingWallCount, count);
+            _material.SetVectorArray(s_MovingWallPos, _movingWallPos);
+            _material.SetVectorArray(s_MovingWallSize, _movingWallSize);
+            _material.SetVectorArray(s_MovingWallMotion, _movingWallMotion);
+        }
+
+        private bool FindWallFloor(Vector3 center, Vector3 half, out float floor)
+        {
+            float shift = ReliefShiftAt(center.x, center.z);
+            floor = Settings.fogFloorY + shift;
+            if (!Settings.useZones) return true;
+
+            const float margin = 2f;
+            float bottom = center.y - half.y;
+            float nearest = float.MaxValue;
+            for (int i = 0; i < _activeZoneCount; i++)
+            {
+                Vector4 min = _zoneBoundsMin[i];
+                Vector4 max = _zoneBoundsMax[i];
+                if (center.x < min.x - margin || center.x > max.x + margin || center.z < min.z - margin || center.z > max.z + margin) continue;
+
+                float lift = min.w > 0.5f ? shift : 0f;
+                float zoneFloor = _zoneHeights[i].x + lift;
+                if (center.y + half.y < zoneFloor || bottom > _zoneHeights[i].y + lift) continue;
+
+                float gap = Mathf.Abs(bottom - zoneFloor);
+                if (gap >= nearest) continue;
+                nearest = gap;
+                floor = zoneFloor;
+            }
+            return nearest < float.MaxValue;
         }
 
         private static float HorizontalSpeed(Vector3 velocity)
@@ -639,6 +728,14 @@ namespace FogSimulation
             hash = hash * 31 + Settings.fogHeight.GetHashCode();
             hash = hash * 31 + (Settings.WallsActive ? s_WallMapVersion + 1 : 0);
             hash = hash * 31 + (Settings.WallsActive ? Settings.wallMapAsset.GetInstanceID() : 0);
+            hash = hash * 31 + (WallsRunning ? 1 : 0);
+            hash = hash * 31 + _movingWallCount;
+            for (int i = 0; i < _movingWallCount; i++)
+            {
+                hash = hash * 31 + _movingWallPos[i].GetHashCode();
+                hash = hash * 31 + _movingWallSize[i].GetHashCode();
+                hash = hash * 31 + _movingWallMotion[i].GetHashCode();
+            }
             hash = hash * 31 + (Settings.useZones ? _activeZoneCount + 1 : 0);
             int segments = 0;
             for (int i = 0; i < _activeZoneCount; i++)
@@ -736,7 +833,7 @@ namespace FogSimulation
             float metersPerUnit = WindMetersPerUnit * dt;
             _turbulenceScroll += Settings.turbulenceSpeed * 0.45f * dt;
             _eddyTime += Settings.turbulenceSpeed * 0.12f * dt;
-            float climbSpeed = Settings.WallClimbActive ? Settings.wallClimbSpeed : 1f;
+            float climbSpeed = ClimbRunning ? Settings.wallClimbSpeed : 1f;
             _wallClimbTime += climbSpeed * dt;
             _wallClimbDelta = Mathf.Min(_wallClimbDelta + climbSpeed * dt, 0.2f);
             _liftHold = Mathf.Max(_liftHold - dt, 0f);
@@ -818,22 +915,42 @@ namespace FogSimulation
         #region Walls
         private void ApplyWallUniforms()
         {
-            bool active = Settings.WallsActive;
+            bool hasMap = Settings.WallsActive;
+            bool active = WallsRunning;
+            bool merged = _movingWallCount > 0;
+            Texture map = hasMap ? Settings.wallMapAsset : Texture2D.blackTexture;
             _material.SetFloat(s_UseWalls, active ? 1f : 0f);
-            _material.SetTexture(s_WallTex, active ? Settings.wallMapAsset : Texture2D.blackTexture);
+            _material.SetFloat(s_UseWallBase, hasMap ? 1f : 0f);
+            _material.SetTexture(s_WallBaseTex, map);
+            _material.SetTexture(s_WallTex, merged ? _wallMergeHandle.rt : map);
+            _material.SetFloat(s_WallImpactSpeed, Settings.wallImpactSpeed);
             _material.SetFloat(s_WallBounce, Settings.wallBounce);
             _material.SetFloat(s_WallPileUp, Settings.wallPileUp);
-            _material.SetFloat(s_WallClimbHeight, Settings.WallClimbActive ? Settings.wallClimbHeight : 0f);
+            _material.SetFloat(s_WallClimbHeight, ClimbRunning ? Settings.wallClimbHeight : 0f);
             _material.SetFloat(s_SplashHeight, SplashHeight);
             _material.SetFloat(s_WallClimbWidth, Settings.wallClimbWidth);
+            float areaSize = _activeWorldMax.x - _activeWorldMin.x;
+            _material.SetVector(s_WallDecode, new Vector4(FogSimulationSettings.WallMapRange, FogSimulationSettings.WallMapHeight, active ? WallInflate(areaSize) : 0f, merged ? 1f : 0f));
             if (!active) return;
 
-            Vector2 size = Vector2.Max(Settings.wallWorldMax - Settings.wallWorldMin, new Vector2(1f, 1f));
-            float texel = size.x / Mathf.Max(Settings.wallMapAsset.width, 1);
-            float cell = (_activeWorldMax.x - _activeWorldMin.x) / Mathf.Clamp(Settings.velocityResolution, 64, 256);
-            float inflate = Mathf.Clamp(cell * 0.55f - texel * 0.5f, 0f, 0.5f);
-            _material.SetVector(s_WallRect, new Vector4(Settings.wallWorldMin.x, Settings.wallWorldMin.y, 1f / size.x, 1f / size.y));
-            _material.SetVector(s_WallDecode, new Vector4(FogSimulationSettings.WallMapRange, FogSimulationSettings.WallMapHeight, inflate, 0f));
+            Vector4 mapRect = RectOf(Settings.wallWorldMin, Settings.wallWorldMax);
+            _material.SetVector(s_WallBaseRect, mapRect);
+            _material.SetVector(s_WallRect, merged ? RectOf(_activeWorldMin, _activeWorldMax) : mapRect);
+        }
+
+        private float WallInflate(float areaSize)
+        {
+            float texel = Settings.WallsActive
+                ? Mathf.Max(Settings.wallWorldMax.x - Settings.wallWorldMin.x, 1f) / Mathf.Max(Settings.wallMapAsset.width, 1)
+                : areaSize / ZONE_MAP_RES;
+            float cell = areaSize / Mathf.Clamp(Settings.velocityResolution, 64, 256);
+            return Mathf.Clamp(cell * 0.55f - texel * 0.5f, 0f, 0.5f);
+        }
+
+        private static Vector4 RectOf(Vector2 min, Vector2 max)
+        {
+            Vector2 size = Vector2.Max(max - min, new Vector2(1f, 1f));
+            return new Vector4(min.x, min.y, 1f / size.x, 1f / size.y);
         }
         #endregion
 

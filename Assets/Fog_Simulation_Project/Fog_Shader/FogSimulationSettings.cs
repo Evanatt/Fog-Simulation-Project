@@ -193,6 +193,9 @@ namespace FogSimulation
         [Range(0f, 3f)]
         public float wallPileUp = 1f;
 
+        [Range(1f, 20f)]
+        public float wallImpactSpeed = 7f;
+
         public bool enableWallClimb = true;
 
         [Range(0.1f, 6f)]
@@ -220,7 +223,6 @@ namespace FogSimulation
         public const float WallMapHeight = 12f;
 
         public bool WallsActive => enableWalls && wallMapAsset != null;
-        public bool WallClimbActive => WallsActive && enableWallClimb && wallClimbHeight > 0.01f;
         #endregion
 
         #region LightReaction

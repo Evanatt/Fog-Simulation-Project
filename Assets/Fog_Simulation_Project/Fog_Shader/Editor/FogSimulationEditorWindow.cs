@@ -27,7 +27,6 @@ namespace FogSimulation.Editor
         private bool _showPhysics = true;
         private bool _showDualLayer = true;
         private bool _showOptimization = true;
-        private bool _showHelp = false;
 
         private static GUIStyle _headerStyle;
         private static float _previewZoom = 0.25f;
@@ -253,18 +252,8 @@ namespace FogSimulation.Editor
             }
 
             EditorGUILayout.Space(6);
-            _showHelp = EditorGUILayout.Foldout(_showHelp, "Setup Guide", true);
-            if (_showHelp)
-            {
-                EditorGUILayout.HelpBox(
-                    "1. Open your URP Renderer asset and add Renderer Feature: Fog Simulation\n" +
-                    "2. Add FogController.cs to any scene GameObject\n" +
-                    "3. Tag your character as 'Player'\n" +
-                    "4. Use Fog Zones, Paint Mode, to control fog areas.\n" +
-                    "5. Enable Use Bounds as Collider on a zone to hold its fog inside.\n" +
-                    "6. In Walls & Collisions, turn on Collide with Walls and press Detect Walls.",
-                    MessageType.Info);
-            }
+            if (GUILayout.Button("Open Quick Setup and Guide"))
+                FogSetupWindow.Open();
 
             EditorGUILayout.EndScrollView();
 
@@ -537,6 +526,7 @@ namespace FogSimulation.Editor
             DrawWallReaction(s);
             DrawWallClimb(s);
             DrawZoneEdges();
+            DrawMovingWalls(feature, s);
         }
 
         private static void DrawWallDetection(FogSimulationFeature feature, FogSimulationSettings s)
@@ -604,7 +594,7 @@ namespace FogSimulation.Editor
             else if (s.wallCoverage > 0.6f)
                 EditorGUILayout.HelpBox($"{s.wallCoverage * 100f:F0}% of the area counts as wall. The floor is probably being detected: tag it \"{s.paintTargetTag}\" or raise Ignore Below.", MessageType.Warning);
             else
-                EditorGUILayout.HelpBox($"Walls ready: {s.wallCoverage * 100f:F1}% of a {s.wallWorldMax.x - s.wallWorldMin.x:F0} m area. Detect again after moving or adding walls.", MessageType.Info);
+                EditorGUILayout.HelpBox($"Walls ready: {s.wallCoverage * 100f:F1}% of a {s.wallWorldMax.x - s.wallWorldMin.x:F0} m area. Detect again after moving or adding fixed walls. Doors do not need it: see step 5.", MessageType.Info);
         }
 
         private static void DrawWallReaction(FogSimulationSettings s)
@@ -619,6 +609,7 @@ namespace FogSimulation.Editor
                     if (GUILayout.Button("Dramatic", EditorStyles.miniButtonRight)) ApplyWallStyle(s, 0.7f, 2f, 4.5f, 1.4f, 1.3f);
                 }
                 s.wallBounce = EditorGUILayout.Slider(new GUIContent("Splash", "How strongly the fog bounces and bursts when it is pushed against a wall."), s.wallBounce, 0f, 1f);
+                s.wallImpactSpeed = EditorGUILayout.Slider(new GUIContent("Full Splash Speed (m/s)", "How fast the player must run into a wall to get the full splash. Slower hits, and walking beside a wall, get a softer one. Set it a little below the running speed."), s.wallImpactSpeed, 1f, 20f);
                 s.wallPileUp = EditorGUILayout.Slider(new GUIContent("Pile Up", "How much fog gathers on the side the wind hits, and how much it clears on the sheltered side."), s.wallPileUp, 0f, 3f);
             }
         }
@@ -668,6 +659,65 @@ namespace FogSimulation.Editor
                     if (solid != zone.useBoundsAsCollider) SetZoneEdge(zone, solid);
                 }
             }
+        }
+
+        private static void DrawMovingWalls(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField(new GUIContent("5. Doors and moving walls", "These walls can move, open or disappear while playing."), EditorStyles.boldLabel);
+
+                for (int i = 0; i < FogCollider.Active.Count; i++)
+                {
+                    FogCollider item = FogCollider.Active[i];
+                    if (item == null || item.type != FogColliderType.MovingWall) continue;
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        EditorGUILayout.LabelField(item.HasWallShape ? item.name : $"{item.name} (needs a Collider)");
+                        if (GUILayout.Button("Select", EditorStyles.miniButton, GUILayout.Width(56)))
+                            Selection.activeGameObject = item.gameObject;
+                    }
+                }
+
+                int ready = CountMovingWallTargets();
+                using (new EditorGUI.DisabledScope(ready == 0))
+                {
+                    if (GUILayout.Button(ready > 1 ? $"Make {ready} Selected Objects Moving Walls" : "Make Selected Object a Moving Wall"))
+                        EditorApplication.delayCall += () => AddMovingWalls(feature, s);
+                }
+                if (ready == 0)
+                    EditorGUILayout.LabelField("Select the part of the door that moves. It needs a Collider.", EditorStyles.wordWrappedMiniLabel);
+            }
+        }
+
+        private static bool CanBeMovingWall(GameObject go)
+        {
+            if (EditorUtility.IsPersistent(go) || FogCollider.FindSolidCollider(go) == null) return false;
+            return !go.TryGetComponent(out FogCollider item) || item.type != FogColliderType.MovingWall;
+        }
+
+        private static int CountMovingWallTargets()
+        {
+            int count = 0;
+            foreach (GameObject go in Selection.gameObjects)
+                if (CanBeMovingWall(go)) count++;
+            return count;
+        }
+
+        private static void AddMovingWalls(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            foreach (GameObject go in Selection.gameObjects)
+            {
+                if (!CanBeMovingWall(go)) continue;
+                if (!go.TryGetComponent(out FogCollider item))
+                    item = Undo.AddComponent<FogCollider>(go);
+                Undo.RecordObject(item, "Make Moving Wall");
+                item.type = FogColliderType.MovingWall;
+                EditorUtility.SetDirty(item);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(item);
+            }
+            if (s.wallMapAsset != null) FogWallBaker.Bake(feature);
+            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
         }
 
         private static void SetZoneEdges(bool solid)
@@ -763,15 +813,11 @@ namespace FogSimulation.Editor
         {
             EditorGUILayout.Space(10);
             EditorGUILayout.HelpBox(
-                "FogSimulationFeature not found in any active URP Renderer.\n" +
-                "Open your URP Renderer asset and add Renderer Features -> Fog Simulation.",
+                "The fog is not in the renderer yet. Quick Setup adds it for you.",
                 MessageType.Warning);
 
-            if (GUILayout.Button("Open PC_Renderer asset"))
-            {
-                var asset = AssetDatabase.LoadAssetAtPath<ScriptableObject>("Assets/Settings/PC_Renderer.asset");
-                if (asset) Selection.activeObject = asset;
-            }
+            if (GUILayout.Button("Open Quick Setup", GUILayout.Height(28)))
+                FogSetupWindow.Open();
         }
 
         private void DrawSection(string title, ref bool foldout, System.Action body, FogSimulationFeature feature)
@@ -806,7 +852,7 @@ namespace FogSimulation.Editor
                 }
             }
 
-            string[] guids = AssetDatabase.FindAssets("t:UniversalRendererData", new[] { "Assets/Settings" });
+            string[] guids = AssetDatabase.FindAssets("t:UniversalRendererData");
             foreach (string guid in guids)
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);

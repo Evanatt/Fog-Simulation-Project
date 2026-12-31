@@ -35,6 +35,14 @@ namespace FogSimulation
         private static readonly int s_WallDecode = Shader.PropertyToID("_WallDecode");
         private static readonly int s_WallBounce = Shader.PropertyToID("_WallBounce");
         private static readonly int s_WallPileUp = Shader.PropertyToID("_WallPileUp");
+        private static readonly int s_WallImpactSpeed = Shader.PropertyToID("_WallImpactSpeed");
+        private static readonly int s_WallBaseTex = Shader.PropertyToID("_WallBaseTex");
+        private static readonly int s_WallBaseRect = Shader.PropertyToID("_WallBaseRect");
+        private static readonly int s_UseWallBase = Shader.PropertyToID("_UseWallBase");
+        private static readonly int s_MovingWallPos = Shader.PropertyToID("_MovingWallPos");
+        private static readonly int s_MovingWallSize = Shader.PropertyToID("_MovingWallSize");
+        private static readonly int s_MovingWallMotion = Shader.PropertyToID("_MovingWallMotion");
+        private static readonly int s_MovingWallCount = Shader.PropertyToID("_MovingWallCount");
         private static readonly int s_WallClimbHeight = Shader.PropertyToID("_WallClimbHeight");
         private static readonly int s_SplashHeight = Shader.PropertyToID("_SplashHeight");
         private static readonly int s_WallClimbWidth = Shader.PropertyToID("_WallClimbWidth");
@@ -205,6 +213,8 @@ namespace FogSimulation
             public TextureHandle uDst;
             public TextureHandle zoneMap;
             public TextureHandle fieldMap;
+            public TextureHandle wallMerge;
+            public bool mergeWalls;
             public TextureHandle wallClimb;
             public TextureHandle paintSmooth;
             public TextureHandle divergence;
@@ -369,7 +379,7 @@ namespace FogSimulation
             if (!resourcesData.activeColorTexture.IsValid()) return;
 
             EnsureRenderTextures(Mathf.RoundToInt(Settings.simulationAreaSize));
-            if (_densityHandleA == null || _velocityHandleA == null || _zoneMapHandle == null || _zoneFieldHandle == null || _zoneFarHandle == null || _shapeNearHandle == null || _shapeFarHandle == null || _wallClimbHandle == null || _splashCellHandle == null || _splashSkipHandle == null || _divergenceHandle == null || _lightNearHandle == null || _lightFarHandle == null) return;
+            if (_densityHandleA == null || _velocityHandleA == null || _zoneMapHandle == null || _zoneFieldHandle == null || _zoneFarHandle == null || _shapeNearHandle == null || _shapeFarHandle == null || _wallClimbHandle == null || _wallMergeHandle == null || _splashCellHandle == null || _splashSkipHandle == null || _divergenceHandle == null || _lightNearHandle == null || _lightFarHandle == null) return;
 
             float minInterval = 0.92f / Mathf.Clamp(Settings.simulationRate, 20, 120);
             if (Settings.adaptiveSimulation)
@@ -386,6 +396,7 @@ namespace FogSimulation
             TextureHandle zoneMapHandle = renderGraph.ImportTexture(_zoneMapHandle);
             TextureHandle fieldMapHandle = renderGraph.ImportTexture(_zoneFieldHandle);
             TextureHandle wallClimbHandle = renderGraph.ImportTexture(_wallClimbHandle);
+            TextureHandle wallMergeHandle = renderGraph.ImportTexture(_wallMergeHandle);
             TextureHandle splashSkipHandle = renderGraph.ImportTexture(_splashSkipHandle);
             TextureHandle zoneFarHandle = renderGraph.ImportTexture(_zoneFarHandle);
             bool useSmoothPaintHandle = Settings.enablePaintMask && Settings.smoothPaintEdges && Settings.paintMaskAsset != null && _paintSmoothHandle != null && _paintSmoothHandle.rt != null;
@@ -450,6 +461,8 @@ namespace FogSimulation
                     pds.uDst = uDst;
                     pds.zoneMap = zoneMapHandle;
                     pds.fieldMap = fieldMapHandle;
+                    pds.wallMerge = wallMergeHandle;
+                    pds.mergeWalls = zonesChanged && _movingWallCount > 0;
                     pds.wallClimb = wallClimbHandle;
                     pds.bakeMin = _activeWorldMin;
                     pds.bakeMax = _activeWorldMax;
@@ -472,6 +485,8 @@ namespace FogSimulation
                     b.UseTexture(wallClimbHandle, AccessFlags.Read);
                     b.UseTexture(zoneMapHandle, AccessFlags.ReadWrite);
                     b.UseTexture(fieldMapHandle, AccessFlags.ReadWrite);
+                    if (_movingWallCount > 0)
+                        b.UseTexture(wallMergeHandle, AccessFlags.ReadWrite);
                     if (useSmoothPaintHandle)
                         b.UseTexture(paintSmoothTex, pds.bakePaintSmooth ? AccessFlags.ReadWrite : AccessFlags.Read);
                     b.AllowPassCulling(false);
@@ -485,6 +500,15 @@ namespace FogSimulation
                             s_SharedPropertyBlock.SetVector(s_BakeWorldMin, d.bakeMin);
                             s_SharedPropertyBlock.SetVector(s_BakeWorldMax, d.bakeMax);
                             rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 7, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
+                        }
+
+                        if (d.mergeWalls)
+                        {
+                            rg.cmd.SetRenderTarget(d.wallMerge);
+                            s_SharedPropertyBlock.Clear();
+                            s_SharedPropertyBlock.SetVector(s_BakeWorldMin, d.bakeMin);
+                            s_SharedPropertyBlock.SetVector(s_BakeWorldMax, d.bakeMax);
+                            rg.cmd.DrawProcedural(Matrix4x4.identity, d.material, 17, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock);
                         }
 
                         if (d.bakeField)
@@ -639,6 +663,8 @@ namespace FogSimulation
                     pdw.fieldMap = fieldMapHandle;
                     b.UseTexture(climbPrevious, AccessFlags.Read);
                     b.UseTexture(velocityForClimb, AccessFlags.Read);
+                    if (_movingWallCount > 0)
+                        b.UseTexture(wallMergeHandle, AccessFlags.Read);
                     b.UseTexture(fieldMapHandle, AccessFlags.Read);
                     b.SetRenderAttachment(wallClimbHandle, 0, AccessFlags.Write);
                     b.SetRenderFunc(static (WallClimbPassData d, RasterGraphContext rg) =>

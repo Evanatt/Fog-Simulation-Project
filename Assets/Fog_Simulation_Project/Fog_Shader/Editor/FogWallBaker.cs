@@ -14,6 +14,8 @@ namespace FogSimulation.Editor
         private const float AreaMargin = 2f;
         private const float ProbeHalfHeight = 0.05f;
         private const float Far = 1e12f;
+        private const float CliffAngle = 50f;
+        private const float CliffReach = 1f;
         #endregion
 
         #region State
@@ -273,10 +275,24 @@ namespace FogSimulation.Editor
                 Vector3 position = terrain.GetPosition();
                 Vector3 size = terrain.terrainData.size;
                 if (probe.x < position.x || probe.z < position.z || probe.x > position.x + size.x || probe.z > position.z + size.z) continue;
-                float rise = position.y + terrain.SampleHeight(probe) - ground;
-                if (rise > _settings.wallMinHeight) return Mathf.Min(rise, FogSimulationSettings.WallMapHeight);
+                if (position.y + terrain.SampleHeight(probe) - ground <= _settings.wallMinHeight) continue;
+
+                float u = (probe.x - position.x) / size.x;
+                float v = (probe.z - position.z) / size.z;
+                if (terrain.terrainData.GetSteepness(u, v) < CliffAngle) continue;
+                return Mathf.Min(CliffTop(terrain, position.y, probe) - ground, FogSimulationSettings.WallMapHeight);
             }
             return 0f;
+        }
+
+        private static float CliffTop(Terrain terrain, float baseY, Vector3 probe)
+        {
+            float top = terrain.SampleHeight(probe);
+            top = Mathf.Max(top, terrain.SampleHeight(probe + Vector3.right * CliffReach));
+            top = Mathf.Max(top, terrain.SampleHeight(probe + Vector3.left * CliffReach));
+            top = Mathf.Max(top, terrain.SampleHeight(probe + Vector3.forward * CliffReach));
+            top = Mathf.Max(top, terrain.SampleHeight(probe + Vector3.back * CliffReach));
+            return baseY + top;
         }
 
         private static bool IsWall(Collider col)
