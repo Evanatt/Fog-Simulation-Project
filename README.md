@@ -74,17 +74,6 @@ To test it, use **GameObject > Fog Demo > Swing Door** or **Gate**, press **Dete
 | Jet | Blows the fog in one direction |
 | Moving Wall | Blocks the fog like a wall, and can move |
 
-## Use it from code
-
-```csharp
-using FogSimulation;
-
-FogController.TriggerSplat(transform.position, 1f);
-FogController.SetEnabled(false);
-```
-
-`TriggerSplat` opens a shockwave, such as an explosion. The strength goes from 0.1 to 3. `SetEnabled` turns the fog on or off.
-
 ## Contact
 
 - [Discord](https://discord.gg/JsKrDKwghr)
@@ -95,4 +84,3 @@ FogController.SetEnabled(false);
 - **For video Teaser: Third Person Controller:** [Third Person Controller - Fly Mode](https://assetstore.unity.com/packages/templates/systems/3rd-person-controller-fly-mode-28647) by Vinicius Marques
 - **Terrain textures:** Evanatt (created in Substance Designer and Blender)
 - **Noise textures:** Evanatt (created in Substance Designer)
-- **Fluid simulation & raymarching system:** Evanatt + Qwen (IA)
