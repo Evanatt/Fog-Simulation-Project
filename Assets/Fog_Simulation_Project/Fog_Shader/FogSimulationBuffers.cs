@@ -1,5 +1,6 @@
 #pragma warning disable CS0672
 #pragma warning disable CS0618
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -21,8 +22,13 @@ namespace FogSimulation
 
         private RTHandle _zoneMapHandle;
         private RTHandle _zoneFarHandle;
+        private RTHandle _zoneIdHandle;
+        private RTHandle _zoneIdFarHandle;
         private RTHandle _zoneFieldHandle;
+        private RTHandle _paintMergeHandle;
         private RTHandle _paintSmoothHandle;
+        private RTHandle _tintNearHandle;
+        private RTHandle _tintFarHandle;
         private RTHandle _divergenceHandle;
         private RTHandle _shapeNearHandle;
         private RTHandle _shapeFarHandle;
@@ -47,27 +53,44 @@ namespace FogSimulation
         #endregion
 
         #region CurveAndPaintCache
+        private class PaintLayerSet
+        {
+            public int maskCount;
+            public int colorCount;
+            public readonly Texture[] masks = new Texture[FogPaintLayer.MaxLayers];
+            public readonly Texture[] colors = new Texture[FogPaintLayer.MaxLayers * 2];
+            public readonly float[] maskStrength = new float[FogPaintLayer.MaxLayers];
+            public readonly float[] colorStrength = new float[FogPaintLayer.MaxLayers * 2];
+        }
+
         private Texture2D _fogCurveLUT;
         private readonly Color32[] _lutPixels = new Color32[256];
         private int _curveHash;
-        private Texture2D _lastPaintAsset;
-        private float _lastPaintSmoothRadius = -1f;
-        private static bool s_PaintSmoothDirty = true;
+        private int _lastPaintHash;
+        private int _confirmSteps;
+        private float _nextConfirm;
+        private readonly PaintLayerSet _layers = new PaintLayerSet();
+        private static bool s_PaintDirty = true;
+        private static int s_PaintVersion;
         private static int s_WallMapVersion;
         #endregion
 
         #region Constants
         private const int ZONE_MAP_RES = 512;
+        private const int ZONE_FAR_RES = 1024;
+        private const int TINT_MAP_RES = 512;
         private const int MAX_FLUID_RES = 768;
         private const int SHAPE_FAR_RES = 512;
+        private const int CONFIRM_COUNT = 6;
+        private const float CONFIRM_DELAY = 0.25f;
+        private const int PAINT_MERGE_PASS = 18;
+        private const int ZONE_TINT_PASS = 19;
+        private const int PAINT_TINT_PASS = 20;
         #endregion
 
         #region PublicPreviewAccessors
         public Texture DensityTexture => _lastDensityHandle;
-        public Texture UpperTexture => _lastUpperHandle;
         public Texture ZoneMapTexture => _zoneMapHandle;
-        public Texture ZoneFieldTexture => _zoneFieldHandle;
-        public Texture PaintPreviewTexture => GetActivePaintTexture();
         #endregion
 
         #region StaticSignals
@@ -78,7 +101,8 @@ namespace FogSimulation
 
         public static void MarkPaintMaskDirty()
         {
-            s_PaintSmoothDirty = true;
+            s_PaintDirty = true;
+            s_PaintVersion++;
         }
         #endregion
 
@@ -130,6 +154,57 @@ namespace FogSimulation
         }
         #endregion
 
+        #region ContentRecovery
+        private static bool IsLost(RTHandle handle)
+        {
+            return handle == null || handle.rt == null || !handle.rt.IsCreated();
+        }
+
+        private void InvalidateBakes()
+        {
+            _bakedZoneHash = 0;
+            _bakedFarHash = 0;
+            _shapeDirty = true;
+            _farBakeCamera = null;
+            s_PaintDirty = true;
+            _confirmSteps = 0;
+            _nextConfirm = Time.realtimeSinceStartup + CONFIRM_DELAY;
+        }
+
+        private void ConfirmBakes(float now)
+        {
+            if (_confirmSteps >= CONFIRM_COUNT || now < _nextConfirm) return;
+            _nextConfirm = now + CONFIRM_DELAY * (2 << _confirmSteps++);
+            _bakedZoneHash = 0;
+            _bakedFarHash = 0;
+            s_PaintDirty = true;
+        }
+
+#if UNITY_EDITOR
+        private int _compileTries;
+
+        private void FinishShaderCompilation()
+        {
+            if (_compileTries >= 3) return;
+            bool compiled = false;
+            for (int i = 0; i < _material.passCount; i++)
+            {
+                if (UnityEditor.ShaderUtil.IsPassCompiled(_material, i)) continue;
+                UnityEditor.ShaderUtil.CompilePass(_material, i, true);
+                compiled = true;
+            }
+            if (!compiled)
+            {
+                _compileTries = 0;
+                return;
+            }
+            _compileTries++;
+            _resetPending = true;
+            InvalidateBakes();
+        }
+#endif
+        #endregion
+
         #region RenderTextureAllocation
         public void EnsureRenderTextures(int areaSize)
         {
@@ -137,10 +212,11 @@ namespace FogSimulation
             int densRes = Mathf.Clamp(Mathf.RoundToInt(areaSize * Settings.texelsPerMeter), 128, MAX_FLUID_RES);
             int velRes = Mathf.Clamp(Settings.velocityResolution, 64, 256);
 
-            bool reallocDens = _densityHandleA == null || _densityHandleA.rt == null || _densityHandleA.rt.width != densRes;
-            bool reallocVel = _velocityHandleA == null || _velocityHandleA.rt == null || _velocityHandleA.rt.width != velRes;
-            bool reallocZone = _zoneMapHandle == null || _zoneMapHandle.rt == null || _zoneMapHandle.rt.width != ZONE_MAP_RES;
-            bool reallocField = _zoneFieldHandle == null || _zoneFieldHandle.rt == null || _zoneFarHandle == null || _zoneFarHandle.rt == null || _shapeFarHandle == null || _shapeFarHandle.rt == null || _wallMergeHandle == null || _wallMergeHandle.rt == null || _wallClimbHandle == null || _wallClimbHandle.rt == null || _wallClimbBackHandle == null || _wallClimbBackHandle.rt == null || _splashCellHandle == null || _splashCellHandle.rt == null || _splashSkipHandle == null || _splashSkipHandle.rt == null;
+            bool reallocDens = IsLost(_densityHandleA) || IsLost(_densityHandleB) || IsLost(_upperHandleA) || IsLost(_upperHandleB) || IsLost(_shapeNearHandle) || _densityHandleA.rt.width != densRes;
+            bool reallocVel = IsLost(_velocityHandleA) || IsLost(_velocityHandleB) || IsLost(_pressureHandleA) || IsLost(_pressureHandleB) || IsLost(_divergenceHandle) || _velocityHandleA.rt.width != velRes;
+            bool reallocZone = IsLost(_zoneMapHandle);
+            bool reallocField = IsLost(_zoneFieldHandle) || IsLost(_zoneFarHandle) || IsLost(_zoneIdHandle) || IsLost(_zoneIdFarHandle) || IsLost(_shapeFarHandle) || IsLost(_tintNearHandle) || IsLost(_tintFarHandle)
+                || IsLost(_wallMergeHandle) || IsLost(_wallClimbHandle) || IsLost(_wallClimbBackHandle) || IsLost(_splashCellHandle) || IsLost(_splashSkipHandle);
 
             if (!reallocDens && !reallocVel && !reallocZone && !reallocField) return;
 
@@ -188,7 +264,23 @@ namespace FogSimulation
                 var fDesc = new RenderTextureDescriptor(ZONE_MAP_RES, ZONE_MAP_RES, GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.None)
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneFieldHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneField");
-                RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneFarHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneFar");
+
+                var zoneFarDesc = new RenderTextureDescriptor(ZONE_FAR_RES, ZONE_FAR_RES, GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.None)
+                { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneFarHandle, zoneFarDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneFar");
+
+                var idDesc = new RenderTextureDescriptor(ZONE_MAP_RES, ZONE_MAP_RES, GraphicsFormat.R8_UNorm, GraphicsFormat.None)
+                { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneIdHandle, idDesc, FilterMode.Point, TextureWrapMode.Clamp, name: "FogZoneId");
+
+                var idFarDesc = new RenderTextureDescriptor(ZONE_FAR_RES, ZONE_FAR_RES, GraphicsFormat.R8_UNorm, GraphicsFormat.None)
+                { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneIdFarHandle, idFarDesc, FilterMode.Point, TextureWrapMode.Clamp, name: "FogZoneIdFar");
+
+                var tintDesc = new RenderTextureDescriptor(TINT_MAP_RES, TINT_MAP_RES, GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.None)
+                { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _tintNearHandle, tintDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogTintNear");
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _tintFarHandle, tintDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogTintFar");
 
                 var farDesc = new RenderTextureDescriptor(SHAPE_FAR_RES, SHAPE_FAR_RES, GraphicsFormat.R8G8B8A8_UNorm, GraphicsFormat.None)
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
@@ -203,9 +295,7 @@ namespace FogSimulation
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _splashSkipHandle, cellDesc, FilterMode.Point, TextureWrapMode.Clamp, name: "FogSplashSkip");
             }
 
-            _bakedZoneHash = 0;
-            _shapeDirty = true;
-            _farBakeCamera = null;
+            InvalidateBakes();
 
             var initCmd = CommandBufferPool.Get("FogRTInit");
             if (reallocDens)
@@ -241,6 +331,14 @@ namespace FogSimulation
                 initCmd.ClearRenderTarget(false, true, new Color(0f, 0f, 100f, 0f));
                 initCmd.SetRenderTarget(_zoneFarHandle);
                 initCmd.ClearRenderTarget(false, true, Color.clear);
+                initCmd.SetRenderTarget(_zoneIdHandle);
+                initCmd.ClearRenderTarget(false, true, Color.clear);
+                initCmd.SetRenderTarget(_zoneIdFarHandle);
+                initCmd.ClearRenderTarget(false, true, Color.clear);
+                initCmd.SetRenderTarget(_tintNearHandle);
+                initCmd.ClearRenderTarget(false, true, Color.clear);
+                initCmd.SetRenderTarget(_tintFarHandle);
+                initCmd.ClearRenderTarget(false, true, Color.clear);
                 initCmd.SetRenderTarget(_wallClimbHandle);
                 initCmd.ClearRenderTarget(false, true, Color.clear);
                 initCmd.SetRenderTarget(_wallClimbBackHandle);
@@ -257,49 +355,80 @@ namespace FogSimulation
             CommandBufferPool.Release(initCmd);
         }
 
-        private bool EnsurePaintSmoothBuffer(bool consumeDirty)
+        private bool EnsurePaintBuffers(bool consumeDirty)
         {
-            if (Settings == null || !Settings.enablePaintMask || !Settings.smoothPaintEdges || Settings.paintMaskAsset == null)
-                return false;
+            _layers.maskCount = 0;
+            _layers.colorCount = 0;
+            if (!Settings.enablePaintMask) return false;
 
-            int res = Mathf.Clamp(Settings.paintMaskAsset.width, 64, 1024);
-            bool realloc = _paintSmoothHandle == null || _paintSmoothHandle.rt == null || _paintSmoothHandle.rt.width != res;
-
-            if (realloc)
+            List<FogPaintLayer> layers = Settings.PaintLayers;
+            int res = 64;
+            for (int i = 0; i < layers.Count; i++)
             {
-                var pDesc = new RenderTextureDescriptor(res, res, GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.None)
-                { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
-                RenderingUtils.ReAllocateHandleIfNeeded(ref _paintSmoothHandle, pDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogPaintSmooth");
-                var initCmd = CommandBufferPool.Get("FogPaintSmoothInit");
-                initCmd.SetRenderTarget(_paintSmoothHandle);
-                initCmd.ClearRenderTarget(false, true, Color.white);
-                Graphics.ExecuteCommandBuffer(initCmd);
-                CommandBufferPool.Release(initCmd);
-                s_PaintSmoothDirty = true;
+                FogPaintLayer layer = layers[i];
+                if (layer.AddsFog && _layers.maskCount < FogPaintLayer.MaxLayers)
+                {
+                    res = Mathf.Max(res, layer.mask.width);
+                    _layers.masks[_layers.maskCount] = layer.mask;
+                    _layers.maskStrength[_layers.maskCount++] = layer.strength;
+                }
+                if (layer.AddsZoneColor) AddColorLayer(layer.zoneColor, layer.strength);
+                if (layer.AddsColor) AddColorLayer(layer.color, layer.strength);
+            }
+            if (_layers.maskCount == 0) return false;
+
+            res = Mathf.Min(res, 1024);
+            bool created = EnsurePaintBuffer(ref _paintMergeHandle, res, "FogPaintMerge");
+            if (Settings.smoothPaintEdges) created |= EnsurePaintBuffer(ref _paintSmoothHandle, res, "FogPaintSmooth");
+            if (created) s_PaintDirty = true;
+
+            int hash = Settings.smoothPaintEdges ? HashPaint(Settings) * 31 + Settings.paintSmoothRadius.GetHashCode() : HashPaint(Settings);
+            if (hash != _lastPaintHash)
+            {
+                _lastPaintHash = hash;
+                s_PaintDirty = true;
             }
 
-            if (_lastPaintAsset != Settings.paintMaskAsset || !Mathf.Approximately(_lastPaintSmoothRadius, Settings.paintSmoothRadius))
-            {
-                _lastPaintAsset = Settings.paintMaskAsset;
-                _lastPaintSmoothRadius = Settings.paintSmoothRadius;
-                s_PaintSmoothDirty = true;
-            }
-
-            bool needsBake = s_PaintSmoothDirty;
-            if (consumeDirty)
-                s_PaintSmoothDirty = false;
+            bool needsBake = s_PaintDirty;
+            if (consumeDirty) s_PaintDirty = false;
             return needsBake;
         }
 
-        private Texture GetActivePaintTexture()
+        private void AddColorLayer(Texture2D texture, float strength)
         {
-            if (Settings == null || !Settings.enablePaintMask || Settings.paintMaskAsset == null)
-                return Texture2D.whiteTexture;
+            if (_layers.colorCount >= _layers.colors.Length) return;
+            _layers.colors[_layers.colorCount] = texture;
+            _layers.colorStrength[_layers.colorCount++] = strength;
+        }
 
-            if (Settings.smoothPaintEdges && _paintSmoothHandle != null && _paintSmoothHandle.rt != null)
-                return _paintSmoothHandle;
+        private static bool EnsurePaintBuffer(ref RTHandle handle, int res, string name)
+        {
+            if (!IsLost(handle) && handle.rt.width == res) return false;
 
-            return Settings.paintMaskAsset;
+            var desc = new RenderTextureDescriptor(res, res, GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.None)
+            { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
+            RenderingUtils.ReAllocateHandleIfNeeded(ref handle, desc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: name);
+            var initCmd = CommandBufferPool.Get("FogPaintInit");
+            initCmd.SetRenderTarget(handle);
+            initCmd.ClearRenderTarget(false, true, Color.black);
+            Graphics.ExecuteCommandBuffer(initCmd);
+            CommandBufferPool.Release(initCmd);
+            return true;
+        }
+
+        private static int HashPaint(FogSimulationSettings settings)
+        {
+            List<FogPaintLayer> layers = settings.PaintLayers;
+            int hash = 17 + s_PaintVersion;
+            for (int i = 0; i < layers.Count; i++)
+            {
+                FogPaintLayer layer = layers[i];
+                hash = hash * 31 + (layer.Visible ? layer.strength.GetHashCode() : 0);
+                hash = hash * 31 + (layer.mask != null ? layer.mask.GetInstanceID() : 0);
+                hash = hash * 31 + (layer.color != null ? layer.color.GetInstanceID() : 0);
+                hash = hash * 31 + (layer.AddsZoneColor ? layer.zoneColor.GetInstanceID() : 0);
+            }
+            return hash;
         }
 
         public void ReleaseRenderTextures()
@@ -314,8 +443,13 @@ namespace FogSimulation
             _upperHandleB?.Release();
             _zoneMapHandle?.Release();
             _zoneFarHandle?.Release();
+            _zoneIdHandle?.Release();
+            _zoneIdFarHandle?.Release();
             _zoneFieldHandle?.Release();
+            _paintMergeHandle?.Release();
             _paintSmoothHandle?.Release();
+            _tintNearHandle?.Release();
+            _tintFarHandle?.Release();
             _divergenceHandle?.Release();
             _shapeNearHandle?.Release();
             _shapeFarHandle?.Release();
@@ -332,8 +466,13 @@ namespace FogSimulation
             _upperHandleA = _upperHandleB = null;
             _zoneMapHandle = null;
             _zoneFarHandle = null;
+            _zoneIdHandle = null;
+            _zoneIdFarHandle = null;
             _zoneFieldHandle = null;
+            _paintMergeHandle = null;
             _paintSmoothHandle = null;
+            _tintNearHandle = null;
+            _tintFarHandle = null;
             _divergenceHandle = null;
             _shapeNearHandle = null;
             _shapeFarHandle = null;
@@ -351,9 +490,12 @@ namespace FogSimulation
                 _fogCurveLUT = null;
             }
 
-            _lastPaintAsset = null;
-            _lastPaintSmoothRadius = -1f;
-            s_PaintSmoothDirty = true;
+            _lastPaintHash = 0;
+            s_PaintDirty = true;
+            for (int i = 0; i < FogPaintLayer.MaxLayers; i++)
+                _layers.masks[i] = null;
+            for (int i = 0; i < _layers.colors.Length; i++)
+                _layers.colors[i] = null;
         }
         #endregion
     }

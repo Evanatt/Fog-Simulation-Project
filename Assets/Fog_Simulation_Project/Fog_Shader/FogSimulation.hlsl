@@ -22,74 +22,9 @@ float ValueNoise(float2 uv)
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
-float FBM(float2 uv)
-{
-    float v = 0.0;
-    v += 0.5000 * ValueNoise(uv * 1.0);
-    v += 0.2500 * ValueNoise(uv * 2.1);
-    v += 0.1250 * ValueNoise(uv * 4.41);
-    v += 0.0625 * ValueNoise(uv * 9.261);
-    return v;
-}
-
 float FBM2(float2 uv)
 {
     return 0.6667 * ValueNoise(uv) + 0.3333 * ValueNoise(uv * 2.15);
-}
-
-float2 CurlNoise2D(float2 uv, float eps)
-{
-    float n1 = FBM(uv + float2(0.0, eps));
-    float n2 = FBM(uv - float2(0.0, eps));
-    float n3 = FBM(uv + float2(eps, 0.0));
-    float n4 = FBM(uv - float2(eps, 0.0));
-
-    float dPdy = (n1 - n2) / (2.0 * eps);
-    float dPdx = (n3 - n4) / (2.0 * eps);
-
-    return float2(dPdy, -dPdx);
-}
-
-float2 PlayerVelocityField(
-    float2 fogUV,
-    float2 playerUV,
-    float playerSpeed,
-    float displacementRadius,
-    float displacementStrength)
-{
-    float2 toPlayer = playerUV - fogUV;
-    float dist = length(toPlayer) + 0.0001;
-    float r = max(displacementRadius, 0.001);
-    float falloff = saturate(1.0 - dist / r);
-    falloff *= falloff;
-
-    float2 dir = -normalize(toPlayer);
-    return dir * falloff * playerSpeed * displacementStrength;
-}
-
-float HeightFalloff(float worldY, float fogFloor, float fogHeight, float falloffSharpness)
-{
-    float t = saturate((worldY - fogFloor) / max(fogHeight, 0.001));
-    return pow(saturate(1.0 - t), falloffSharpness);
-}
-
-float ProceduralDensity(float2 uv, float time, float2 windDir, float windSpeed,
-    float noiseScale, float noiseScale2)
-{
-    float2 uv2 = uv * noiseScale + windDir * windSpeed * time * 0.03;
-    float fbm1 = FBM(uv2);
-
-    float2 uv3 = uv * noiseScale2 + windDir * windSpeed * time * 0.07 + float2(1.3, 0.7);
-    float fbm2 = FBM(uv3);
-
-    return saturate(fbm1 * 0.6 + fbm2 * 0.4);
-}
-
-float ComputeFogAlpha(float baseDensity, float heightFalloffMask,
-    float fogDensityGlobal, float fogContrast)
-{
-    float opticalDepth = baseDensity * heightFalloffMask * fogDensityGlobal * max(fogContrast, 0.01);
-    return 1.0 - exp(-opticalDepth);
 }
 
 float4 FogSampleCatmullRom(TEXTURE2D_PARAM(tex, texSampler), float2 uv, float4 texel)

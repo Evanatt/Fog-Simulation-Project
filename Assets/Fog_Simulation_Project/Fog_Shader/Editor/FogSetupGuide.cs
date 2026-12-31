@@ -122,7 +122,7 @@ namespace FogSimulation.Editor
                 Steps = new[]
                 {
                     "Always: the fog in the renderer. It is one button and once per project.",
-                    "To place the fog: a Fog Zone or some paint. One of them is enough.",
+                    "To place the fog: a Fog Zone or some paint. One of them is enough, and you can also use both.",
                     "For the player to move it: a Fog Controller and an object tagged Player.",
                     "Walls, doors, light and Fog Colliders are extras. Add them only where the scene asks for them."
                 }
@@ -137,7 +137,60 @@ namespace FogSimulation.Editor
                     "Open Window > Fog Simulation and go to Fog Zones.",
                     "Pick a shape and press Add Fog Zone. Move it like any other object.",
                     "Set its height and density in the Inspector.",
-                    "To paint, press Enable Paint Mode and draw on objects with the ground tag in the Scene view."
+                    "To paint, press Enable Paint Mode and draw on objects with the ground tag in the Scene view.",
+                    "View Distance, in Paint Mask, sets how far away you can see zones and painted fog."
+                }
+            },
+            new Topic
+            {
+                Title = "Join zones and paint",
+                Summary = "Zones can overlap each other and share the scene with painted fog.",
+                BestFor = "Large scenes that need clear areas and also details made by hand.",
+                Steps = new[]
+                {
+                    "In Paint Mask, With Fog Zones sets how they mix: merge both, keep the paint only inside the zones, or cut the zones with it.",
+                    "Raise Blend Distance if the height or density changes too sharply where they meet.",
+                    "Turn on Paint Only in Zones and use the Density brush to thicken or thin parts of a zone without going past its edge.",
+                    "Keep every zone that touches other fog on the global wind. If one is not, Fog Zones shows a button to fix it."
+                }
+            },
+            new Topic
+            {
+                Title = "Paint in layers",
+                Summary = "Keep different parts of the painted fog apart and turn each one on or off.",
+                BestFor = "Trying versions of a scene, or keeping the base fog apart from the details.",
+                Steps = new[]
+                {
+                    "In Paint Mask, press Add Layer. The brush paints on the selected layer.",
+                    "Use the checkbox next to its name to show or hide the layer, and the slider to make it weaker.",
+                    "Where two layers overlap, the strongest fog stays and their densities multiply.",
+                    "Move a layer up if its colors should cover the ones below."
+                }
+            },
+            new Topic
+            {
+                Title = "Use more than one color",
+                Summary = "Each Fog Zone can have its own color, and a brush paints color by hand.",
+                BestFor = "Toxic swamps, magic areas and scenes where two kinds of fog meet.",
+                Steps = new[]
+                {
+                    "In a Fog Zone, turn on Own Color and choose it. Where two zones meet, the colors blend over the Blend Distance.",
+                    "To paint it, turn on Paint Mode and choose the Color brush. It works over zones and over painted fog.",
+                    "To remove color and keep the fog, choose the Erase brush and set Erases to Only Color. With the Color brush, Shift does the same.",
+                    "Color Softness, in Paint Mask, sets how gradually painted colors mix."
+                }
+            },
+            new Topic
+            {
+                Title = "Use different fog in each scene",
+                Summary = "Look Presets store how the fog looks. A Scene Profile stores where it is: zones, walls and paint.",
+                BestFor = "Projects with more than one scene with fog.",
+                Steps = new[]
+                {
+                    "Set up the zones, walls and paint of the scene.",
+                    "In This Scene, press Save New. The profile stays linked to the scene.",
+                    "It updates when you save the scene, and loads with it in the Editor and in the build.",
+                    "Look Presets work in any scene and never change its zones, walls or paint."
                 }
             },
             new Topic
@@ -147,10 +200,50 @@ namespace FogSimulation.Editor
                 BestFor = "Every scene.",
                 Steps = new[]
                 {
-                    "In Presets, pick one and press Load.",
+                    "In Look Presets, click the picture of the one you want. Undo brings back the previous look.",
                     "Change the color, density and contrast in Fog Appearance.",
                     "Change how much the fog moves in Simulation and Wind.",
                     "Press Save New to keep your own look."
+                }
+            },
+            new Topic
+            {
+                Title = "Blend zone colors with the paint",
+                Summary = "A paint layer can take the colors of the Fog Zones, so the brush mixes them with yours.",
+                BestFor = "Soft borders between zones and painted fog.",
+                Steps = new[]
+                {
+                    "Turn on Own Color in the zones, select a layer in Paint Mask and turn on Include Fog Zone Colors.",
+                    "Zone Color Reach sets how far each color spreads into the painted fog around the zone.",
+                    "Choose the Smooth brush with Smooth Color Too on, and go over the border between two colors.",
+                    "With the Color brush, press C to pick the color of the fog under the brush.",
+                    "If you turn the zones off, the layer keeps their colors until you press Clear Color of This Layer."
+                }
+            },
+            new Topic
+            {
+                Title = "Bake the color of still lights",
+                Summary = "Save the color of static lights in a paint layer. It is optional: a few lights cost very little in real time.",
+                BestFor = "Scenes with many Point or Spot lights that never move.",
+                Steps = new[]
+                {
+                    "Select the lights that never move and turn on Static at the top of the Inspector. It is not the Mode setting of the light.",
+                    "In Paint Mask, turn on Use Paint Mask and press Bake Light Colors.",
+                    "The color goes to its own layer, called Baked Lights. Those lights no longer add color in real time.",
+                    "If you move a light or change its color, press Rebake Light Colors."
+                }
+            },
+            new Topic
+            {
+                Title = "Build your own gallery of looks",
+                Summary = "Look Presets are grouped by folder and shown with a picture.",
+                BestFor = "Teams and artists who reuse the same looks in several scenes.",
+                Steps = new[]
+                {
+                    "Create a folder for the look and choose it in Save In.",
+                    "Type a name and press Save New.",
+                    "Frame the fog in the Scene view, or in the Game view while playing, and press Capture Thumbnail.",
+                    "Save a sample scene in the same folder and the gallery shows a button to open it."
                 }
             },
             new Topic
@@ -178,6 +271,7 @@ namespace FogSimulation.Editor
                 {
                     "Select the part of the door that moves. It needs a Collider.",
                     "In Walls & Collisions, step 5, press Make Selected Object a Moving Wall.",
+                    "To try it, press Add Test Door next to its name, then press Play and E near the door.",
                     "Move it with an animation, a script or physics. Turning the object off opens the way too."
                 }
             },
@@ -202,7 +296,8 @@ namespace FogSimulation.Editor
                 {
                     "In Light Reaction, turn on React to Light.",
                     "Choose Thin or Thicken and set the Strength.",
-                    "Use a light with a cookie to cut shapes in the fog."
+                    "Use a light with a cookie to cut shapes in the fog.",
+                    "To color the fog with your lights, turn on Color from Point and Spot Lights. It uses the color, intensity and range of each one."
                 }
             },
             new Topic
@@ -226,8 +321,21 @@ namespace FogSimulation.Editor
                 {
                     "Turn on Half-Res Composite in Optimization.",
                     "Lower Samples in Height Fog to 4.",
-                    "Lower Texels per Meter, or make Area Size smaller, in World Coverage.",
+                    "Lower Texels per Meter to 8 in World Coverage.",
                     "Lower Simulation Rate to 30."
+                }
+            },
+            new Topic
+            {
+                Title = "Recommended quality values",
+                Summary = "Three starting points. The Default preset uses the medium values.",
+                BestFor = "Choosing between more detail and more frames per second.",
+                Steps = new[]
+                {
+                    "Low: Samples 4, Half-Res Composite on, Simulation Rate 30, Texels per Meter 8, Vel/Pressure Res 128, Pressure Iterations 8, Max Fog Step 1.8 and Soft Shadow off.",
+                    "Medium: Samples 8, Half-Res Composite on, Simulation Rate 60, Area Size 55, Vel/Pressure Res 256, Pressure Iterations 14, Max Fog Step 1.3 and Soft Shadow on.",
+                    "High: like Medium, but with Samples 14, Half-Res Composite off, Area Size 40, Pressure Iterations 20 and Max Fog Step 0.8.",
+                    "The fluid map has a limit of 768 pixels. For finer swirls, make Area Size smaller instead of raising Texels per Meter."
                 }
             },
             new Topic
@@ -238,6 +346,7 @@ namespace FogSimulation.Editor
                 {
                     "No fog at all: the Setup tab shows what is missing.",
                     "No fog in the Scene view: turn on Simulate in Edit Mode.",
+                    "The fog fades when you move away: raise View Distance in Paint Mask. If the fog covers the whole level, raise Far Cutoff in Height Fog.",
                     "Fog in the Editor but not in the build: the quality level of the build uses a renderer without fog.",
                     "The player does not move the fog: check that it is tagged Player and that it is inside the fog's height.",
                     "The fog stops where there is no wall: turn on Show in Scene View, then change Walls Are, use the FogIgnore layer or raise Ignore Below."

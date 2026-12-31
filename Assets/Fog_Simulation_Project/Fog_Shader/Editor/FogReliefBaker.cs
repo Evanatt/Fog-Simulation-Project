@@ -31,13 +31,13 @@ namespace FogSimulation.Editor
 
         public static void BakeIfNeeded(FogSimulationFeature feature)
         {
-            if (feature == null || feature.settings.paintMaskAsset == null) return;
+            if (feature == null || FogPaintLayers.AnyMask(feature.settings) == null) return;
             if (feature.settings.useTerrainFog && !IsCurrent(feature.settings)) Bake(feature);
         }
 
         public static bool Bake(FogSimulationFeature feature)
         {
-            if (feature == null || feature.settings.paintMaskAsset == null) return false;
+            if (feature == null || FogPaintLayers.AnyMask(feature.settings) == null) return false;
 
             FogSimulationSettings s = feature.settings;
             _min = s.paintWorldMin;
@@ -280,9 +280,10 @@ namespace FogSimulation.Editor
             string path = previous != null ? AssetDatabase.GetAssetPath(previous) : string.Empty;
             if (string.IsNullOrEmpty(path))
             {
-                string maskPath = AssetDatabase.GetAssetPath(s.paintMaskAsset);
+                Texture2D mask = FogPaintLayers.AnyMask(s);
+                string maskPath = AssetDatabase.GetAssetPath(mask);
                 string folder = string.IsNullOrEmpty(maskPath) ? FogPaintTool.PaintMasksFolder : Path.GetDirectoryName(maskPath).Replace('\\', '/');
-                path = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{s.paintMaskAsset.name}_Relief.asset");
+                path = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{mask.name}_Relief.asset");
             }
 
             var tex = new Texture2D(_res, _res, TextureFormat.RG32, false, true)

@@ -33,11 +33,10 @@ Shader "FogSimulation/FlatFogNS"
             SAMPLER(sampler_DensityBuffer);
             TEXTURE2D(_VelocityBuffer);
             SAMPLER(sampler_VelocityBuffer);
-            float _Time_Fog, _WindSpeed, _RecoveryRate, _DeltaTime;
-            float2 _WindDir, _SimCenterDeltaUV;
+            float _RecoveryRate, _DeltaTime;
+            float2 _SimCenterDeltaUV;
             float _PlayerSpeed, _PlayerRadius, _PlayerHeightFactor, _JumpShockwave, _JumpWaveProgress, _JumpWaveMaxRadius;
             float2 _PlayerUV, _JumpOriginUV, _JumpInertiaVel;
-            float2 _PlayerGroundUV;
             float _ResetFrame, _WallPileUp;
             float4 _DensityTexel;
 
@@ -222,12 +221,14 @@ Shader "FogSimulation/FlatFogNS"
             SAMPLER(sampler_ZoneMapTex);
             TEXTURE2D(_ZoneFarTex);
             SAMPLER(sampler_ZoneFarTex);
+            TEXTURE2D(_ZoneIdTex);
+            TEXTURE2D(_ZoneIdFarTex);
             TEXTURE2D(_PaintMaskTex);
             SAMPLER(sampler_PaintMaskTex);
 
             float _UpperLayerStrength, _LayerBlendLow, _LayerBlendHigh;
             float4 _FogColor;
-            float _FogDensityGlobal, _FogContrast, _FogSoftEdge, _WakeRimStrength, _FogFloor, _FogHeight, _FogHeightFalloff;
+            float _FogDensityGlobal, _FogContrast, _FogSoftEdge, _FogFloor, _FogHeight, _FogHeightFalloff;
             float _UseTerrainFog, _FogFarDistance, _FogNearDistance;
             float2 _FogWorldMin, _FogWorldMax;
             float4 _ShapeFarRect;
@@ -238,15 +239,15 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogWalls.hlsl"
             #include "FogSplash.hlsl"
             #include "FogLight.hlsl"
+            #include "FogTint.hlsl"
 
             float _UseZones, _ZonesMinY, _ZonesMaxY, _ZoneViewDistance;
             float2 _ZoneFarMin, _ZoneFarMax;
             float4 _ZoneBoundsMin[FOG_MAX_ZONES];
             float4 _ZoneBoundsMax[FOG_MAX_ZONES];
-            float _UsePaintMask;
+            float _UsePaintMask, _PaintBlend;
+            int _AreaCount;
             float2 _PaintWorldMin, _PaintWorldMax;
-            #define FOG_PAINT_UNSET 0.97
-            #define FOG_PAINT_DENSITY_SCALE (255.0 / 80.0)
 
             float _UseDistanceLOD, _HeightFalloffMode, _ParallaxStrength, _DepthSoftness, _SoftShadowStrength;
             float _PremultiplyAlpha, _HeightFromDensity, _MaxFogStep, _IsHalfRes;
@@ -282,17 +283,17 @@ Shader "FogSimulation/FlatFogNS"
                 if (min(nearEdge.x, nearEdge.y) > 0.002)
                 {
                     int2 cell = clamp((int2)(nearUV * 512.0 + texelShift), 0, 511);
-                    id = LOAD_TEXTURE2D_LOD(_ZoneMapTex, cell, 0).b;
+                    id = LOAD_TEXTURE2D_LOD(_ZoneIdTex, cell, 0).r;
                     value = SAMPLE_TEXTURE2D_LOD(_ZoneMapTex, sampler_ZoneMapTex, nearUV, 0);
                 }
                 else if (min(farEdge.x, farEdge.y) > 0.0)
                 {
-                    int2 farCell = clamp((int2)(farUV * 512.0 + texelShift), 0, 511);
-                    id = LOAD_TEXTURE2D_LOD(_ZoneFarTex, farCell, 0).b;
+                    int2 farCell = clamp((int2)(farUV * 1024.0 + texelShift), 0, 1023);
+                    id = LOAD_TEXTURE2D_LOD(_ZoneIdFarTex, farCell, 0).r;
                     value = SAMPLE_TEXTURE2D_LOD(_ZoneFarTex, sampler_ZoneFarTex, farUV, 0);
                 }
 
-                zoneIndex = clamp((int)(id * 32.0 + 0.5) - 1, 0, FOG_MAX_ZONES - 1);
+                zoneIndex = clamp((int)(id * 255.0 + 0.5) - 1, 0, FOG_MAX_ZONES - 1);
                 return value;
             }
 
@@ -339,7 +340,7 @@ Shader "FogSimulation/FlatFogNS"
                 float width = max(_WallClimbWidth, 0.1);
                 float fine = max(width * 0.2, 0.14);
 
-                float light = 0.0;
+                float3 light = float3(0.0, 0.0, 0.0);
                 float through = 1.0;
                 t += jitter * fine;
                 float2 cellSize = range / FOG_SPLASH_CELLS;
@@ -371,14 +372,14 @@ Shader "FogSimulation/FlatFogNS"
                     float mask = 1.0;
                     float ground = _FogFloor;
                     float fogHeight = max(_FogHeight, 0.05);
-                    bool warped = relief;
+                    bool warped = false;
                     if (zoned)
                     {
                         int zoneIndex;
                         float4 zone = SampleZoneMap(p.xz, 0.0, zoneIndex);
                         mask = saturate(zone.a * 2.0) * saturate(zone.r);
-                        ground = _ZoneHeights[zoneIndex].x;
-                        fogHeight = max(_FogFloor + zone.g * fogHeight - ground, 0.05);
+                        ground = _FogFloor + zone.b * fogHeight;
+                        fogHeight = max((zone.g - zone.b) * fogHeight, 0.05);
                         warped = relief && _ZoneBoundsMin[zoneIndex].w > 0.5;
                     }
                     if (warped) ground += FogReliefShift(p.xz);
@@ -393,13 +394,13 @@ Shader "FogSimulation/FlatFogNS"
                     float density = FogSplashDensity(p, p.y - ground, fogHeight, range, state, shade) * mask;
                     density *= saturate((sceneDist - t) * 6.0) * FogLightFactor((p.xz - _FogWorldMin) / range);
                     float stepAlpha = 1.0 - exp(-density * _FogDensityGlobal * 0.9 * stepLen);
-                    light += through * stepAlpha * lerp(0.8, 1.08, shade);
+                    light += FogTintedColor(p.xz, saturate((p.y - ground) / top)) * (through * stepAlpha * lerp(0.8, 1.08, shade));
                     through *= 1.0 - stepAlpha;
                     t += stepLen;
                 }
 
                 float alpha = (1.0 - through) * _FogColor.a;
-                return float4(_FogColor.rgb * light * _FogColor.a, alpha);
+                return float4(light * _FogColor.a, alpha);
             }
 
             float4 FogBody(Varyings IN)
@@ -415,8 +416,7 @@ Shader "FogSimulation/FlatFogNS"
                 #endif
                 bool zoned = _UseZones > 0.5;
                 bool relief = _UseRelief > 0.5;
-                bool spanned = zoned || relief;
-                if (isSky && !spanned) return float4(0, 0, 0, 0);
+                if (isSky && !zoned) return float4(0, 0, 0, 0);
 
                 float3 worldPos = ComputeWorldSpacePosition(screenUV, rawDepth, UNITY_MATRIX_I_VP);
                 float3 rayOrigin = _WorldSpaceCameraPos;
@@ -424,7 +424,7 @@ Shader "FogSimulation/FlatFogNS"
                 float sceneDist = length(rayVec);
                 float3 rayDir = rayVec / max(sceneDist, 0.0001);
 
-                if (!spanned && _FogFarDistance > 0.0 && sceneDist > _FogFarDistance)
+                if (!zoned && _FogFarDistance > 0.0 && sceneDist > _FogFarDistance)
                     return float4(0, 0, 0, 0);
 
                 float baseFogTop = _FogFloor + max(_FogHeight, 0.05);
@@ -498,7 +498,7 @@ Shader "FogSimulation/FlatFogNS"
                     float rayLimit = min(sceneDist, _ZoneViewDistance);
 
                     [loop]
-                    for (int zi = 0; zi < _ZoneCount; zi++)
+                    for (int zi = 0; zi < _AreaCount; zi++)
                     {
                         float3 bMin = _ZoneBoundsMin[zi].xyz;
                         float3 bMax = _ZoneBoundsMax[zi].xyz;
@@ -514,15 +514,6 @@ Shader "FogSimulation/FlatFogNS"
                         AddRaySpan(enter, leave, spanStart, spanLength);
                     }
 
-                }
-                else if (relief)
-                {
-                    float farLimit = _FogFarDistance > 0.0 ? _FogFarDistance : 1e6;
-                    AddRaySpan(tStart, min(tEnd, farLimit), spanStart, spanLength);
-                }
-
-                if (spanned)
-                {
                     pathLen = ResolveRaySpans(spanStart, spanLength);
                     if (pathLen <= 0.0001) return float4(0, 0, 0, 0);
 
@@ -572,7 +563,7 @@ Shader "FogSimulation/FlatFogNS"
                 for (int i = 0; i < sampleCount; i++)
                 {
                     float t = tStart + ((float)i + jitter) * stepLen;
-                    if (spanned)
+                    if (zoned)
                     {
                         float along = ((float)i + jitter) * stepLen;
                         t = -1.0;
@@ -593,7 +584,7 @@ Shader "FogSimulation/FlatFogNS"
                     float columnMask = 1.0;
                     float areaDensityMul = 1.0;
                     float localTop = baseFogTop;
-                    float localFloor = relief ? _FogFloor : yMin;
+                    float localFloor = yMin;
                     float sampleY = samplePos.y;
 
                     if (zoned)
@@ -605,18 +596,10 @@ Shader "FogSimulation/FlatFogNS"
                         columnMask = zh.w > 0.0 ? step(0.001, areaMask) : areaMask;
                         areaDensityMul = max(zm.r, 0.0) * (1.0 - smoothstep(_ZoneViewDistance * 0.8, _ZoneViewDistance, t));
                         localTop = _FogFloor + zm.g * max(_FogHeight, 0.05);
-                        localFloor = max(yMin, zh.x);
+                        localFloor = max(yMin, _FogFloor + zm.b * max(_FogHeight, 0.05));
                         bool warped = relief && _ZoneBoundsMin[zoneIndex].w > 0.5;
                         if (warped) sampleY -= FogReliefShift(samplePos.xz);
                         if (sampleY < localFloor - (warped ? _ReliefTolerance : 0.0)) continue;
-                    }
-                    else if (relief)
-                    {
-                        sampleY -= FogReliefShift(samplePos.xz);
-                        if (sampleY < localFloor - _ReliefTolerance) continue;
-                        float fadeStart = max(_FogNearDistance, 0.1);
-                        if (_FogFarDistance > 0.0)
-                            areaDensityMul = 1.0 - saturate((t - fadeStart) / max(_FogFarDistance - fadeStart, 0.1));
                     }
 
                     if (_UsePaintMask > 0.5)
@@ -625,9 +608,10 @@ Shader "FogSimulation/FlatFogNS"
                         float4 paint = (pUV.x >= 0.0 && pUV.x <= 1.0 && pUV.y >= 0.0 && pUV.y <= 1.0)
                             ? SAMPLE_TEXTURE2D_LOD(_PaintMaskTex, sampler_PaintMaskTex, pUV, 0)
                             : float4(0.0, 0.0, 0.0, 1.0);
-                        areaMask *= saturate(paint.r);
-                        columnMask *= saturate(paint.r);
-                        areaDensityMul *= paint.a > FOG_PAINT_UNSET ? 1.0 : paint.a * FOG_PAINT_DENSITY_SCALE;
+                        float painted = _PaintBlend > 1.5 ? 1.0 - saturate(paint.r) : (_PaintBlend > 0.5 ? 1.0 : saturate(paint.r));
+                        areaMask *= painted;
+                        columnMask *= painted;
+                        areaDensityMul *= max(paint.a, 0.0);
                     }
 
                     if (areaMask <= 0.001) continue;
@@ -666,12 +650,12 @@ Shader "FogSimulation/FlatFogNS"
                     float localDensity = body * depthFade * areaMask * areaMask * areaDensityMul * _FogDensityGlobal * max(_FogContrast, 0.01);
 
                     float angleFactor = lerp(1.0, pathLen / slabSpan, 0.3);
-                    float stepOptical = spanned
+                    float stepOptical = zoned
                         ? localDensity * 0.75 * stepLen / max(localFogHeight, 0.25)
                         : localDensity * angleFactor / (float)sampleCount;
 
                     float stepAlpha = 1.0 - exp(-stepOptical);
-                    float3 stepColor = _FogColor.rgb *
+                    float3 stepColor = FogTintedColor(samplePos.xz, level) *
                         lerp(0.86, 1.3, saturate(level * 1.3)) * shadowFactor;
                     accumColor += transmittance * stepColor * stepAlpha;
                     transmittance *= (1.0 - stepAlpha);
@@ -682,7 +666,7 @@ Shader "FogSimulation/FlatFogNS"
                 float alpha = smoothstep(0.0, max(_FogSoftEdge, 0.001), rawAlpha);
 
                 float distFade = 1.0;
-                if (!spanned && _FogFarDistance > 0.0)
+                if (!zoned && _FogFarDistance > 0.0)
                 {
                     float near = max(_FogNearDistance, 0.1);
                     distFade = 1.0 - saturate((sceneDist - near) / max(_FogFarDistance - near, 0.1));
@@ -846,8 +830,8 @@ Shader "FogSimulation/FlatFogNS"
 
             TEXTURE2D(_VelocityBuffer);
             SAMPLER(sampler_VelocityBuffer);
-            float _Time_Fog, _WindSpeed, _NoiseScale, _CurlStrength, _CurlEps, _DeltaTime;
-            float2 _WindDir, _SimCenterDeltaUV, _PlayerUV, _JumpOriginUV, _JumpInertiaVel;
+            float _DeltaTime;
+            float2 _SimCenterDeltaUV, _JumpOriginUV, _JumpInertiaVel;
             float _PlayerRadius, _JumpShockwave, _JumpWaveProgress, _JumpWaveMaxRadius, _InvVelRes, _VorticityStrength, _ResetFrame;
             float _FluidDamping, _AmbientEddies, _EddyTime;
 
@@ -1106,13 +1090,13 @@ Shader "FogSimulation/FlatFogNS"
             SAMPLER(sampler_VelocityBuffer);
             TEXTURE2D(_DensityUpper);
             SAMPLER(sampler_DensityUpper);
-            float _WindSpeed, _RecoveryRate, _DeltaTime, _ResetFrame;
-            float2 _WindDir, _SimCenterDeltaUV;
+            float _RecoveryRate, _DeltaTime, _ResetFrame;
+            float2 _SimCenterDeltaUV;
             float _UpperLayerShear, _UpperRecoveryMul;
             float4 _UpperTexel;
-            float _PlayerSpeed, _PlayerRadius, _PlayerHeightFactor;
+            float _PlayerSpeed, _PlayerRadius;
             float _JumpShockwave, _JumpWaveProgress, _JumpWaveMaxRadius;
-            float2 _PlayerUV, _JumpOriginUV, _JumpInertiaVel;
+            float2 _JumpOriginUV, _JumpInertiaVel;
 
             #define MAX_SPLATS 24
             #define MAX_OBSTACLES 24
@@ -1223,9 +1207,11 @@ Shader "FogSimulation/FlatFogNS"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             #include "FogZoneShapes.hlsl"
+            #include "FogPaintZone.hlsl"
 
             float _FogFloor;
             float _FogHeight;
+            float _BakeZoneId;
             float2 _BakeWorldMin, _BakeWorldMax;
 
             struct Attributes { uint vertexID : SV_VertexID; };
@@ -1244,30 +1230,45 @@ Shader "FogSimulation/FlatFogNS"
                 float invHeight = 1.0 / max(_FogHeight, 0.05);
                 float mask = 0.0;
                 float weightSum = 0.0;
-                float2 blended = float2(0.0, 0.0);
-                float2 nearest = float2(0.0, 0.0);
+                float3 blended = float3(0.0, 0.0, 0.0);
+                float3 nearest = float3(1.0, 1.0, 0.0);
                 float nearestDist = 1e10;
+                float nearestMask = 0.0;
                 float nearestId = 0.0;
 
                 for (int i = 0; i < _ZoneCount; i++)
                 {
                     float sd = FogZoneDistance(i, worldXZ);
                     float m = FogZoneMask(i, sd);
-                    float2 props = float2(_ZoneHeights[i].z, (_ZoneHeights[i].y - _FogFloor) * invHeight);
+                    float ramp = _ZoneHeights[i].w > 0.0 ? 0.02 : max(_ZoneExtent[i].w, 0.02);
+                    float w = FogZoneInfluence(sd, ramp);
+                    float3 props = float3(_ZoneHeights[i].z, (_ZoneHeights[i].yx - _FogFloor) * invHeight);
 
                     mask = max(mask, m);
-                    blended += props * m;
-                    weightSum += m;
+                    blended += props * w;
+                    weightSum += w;
                     if (sd < nearestDist)
                     {
                         nearestDist = sd;
+                        nearestMask = m;
                         nearest = props;
-                        nearestId = ((float)i + 1.0) / 32.0;
+                        nearestId = ((float)i + 1.0) / 255.0;
                     }
                 }
 
-                float2 result = weightSum > 0.001 ? blended / weightSum : nearest;
-                return float4(result, nearestId, mask);
+                if (_PaintZone > 0.5)
+                {
+                    float painted = FogPaintMask(worldXZ);
+                    float w = FogPaintInfluence(worldXZ, painted);
+                    mask = max(mask, painted);
+                    blended += float3(1.0, 1.0, 0.0) * w;
+                    weightSum += w;
+                    if (_ZoneCount == 0 || max(painted, w * 0.5) > nearestMask) nearestId = ((float)_ZoneCount + 1.0) / 255.0;
+                }
+
+                if (_BakeZoneId > 0.5) return float4(nearestId, 0.0, 0.0, 1.0);
+                float3 result = weightSum > 0.001 ? blended / weightSum : nearest;
+                return float4(result, mask);
             }
             ENDHLSL
         }
@@ -1283,6 +1284,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             #include "FogZoneShapes.hlsl"
+            #include "FogPaintZone.hlsl"
             #include "FogWalls.hlsl"
 
             #define MAX_OBSTACLES 24
@@ -1318,7 +1320,13 @@ Shader "FogSimulation/FlatFogNS"
                     weightSum += w;
                     if (_ZoneHeights[i].w > 0.0) wall = min(wall, sd);
                 }
-                wind = _ZoneCount > 0 ? wind / max(weightSum, 1e-10) : _WindDir * _WindSpeed;
+                if (_PaintZone > 0.5)
+                {
+                    float w = FogPaintInfluence(worldXZ, FogPaintMask(worldXZ));
+                    wind += _WindDir * _WindSpeed * w;
+                    weightSum += w;
+                }
+                wind = weightSum > 1e-10 ? wind / weightSum : _WindDir * _WindSpeed;
 
                 float solid = 0.0;
                 for (int oi = 0; oi < _ObstacleCount; oi++)
@@ -1382,7 +1390,7 @@ Shader "FogSimulation/FlatFogNS"
                         wSum += w;
                     }
                 }
-                return saturate(sum / max(wSum, 0.0001));
+                return max(sum / max(wSum, 0.0001), 0.0);
             }
             ENDHLSL
         }
@@ -1580,7 +1588,7 @@ Shader "FogSimulation/FlatFogNS"
             SAMPLER(sampler_DensityBuffer);
             TEXTURE2D(_DensityUpper);
             SAMPLER(sampler_DensityUpper);
-            TEXTURE2D(_ZoneMapTex);
+            TEXTURE2D(_ZoneIdTex);
             TEXTURE2D(_FogCurveTex);
             SAMPLER(sampler_FogCurveTex);
             #define FOG_SCROLL_ZONES 32
@@ -1622,8 +1630,10 @@ Shader "FogSimulation/FlatFogNS"
                 float2 scroll = _WindScroll;
                 if (_UseZones > 0.5)
                 {
-                    int2 cell = clamp((int2)(uv * 512.0), 0, 511);
-                    int zone = clamp((int)(LOAD_TEXTURE2D_LOD(_ZoneMapTex, cell, 0).b * 32.0 + 0.5) - 1, 0, FOG_SCROLL_ZONES - 1);
+                    float2 idSize;
+                    _ZoneIdTex.GetDimensions(idSize.x, idSize.y);
+                    int2 cell = clamp((int2)(uv * idSize), 0, (int2)idSize - 1);
+                    int zone = clamp((int)(LOAD_TEXTURE2D_LOD(_ZoneIdTex, cell, 0).r * 255.0 + 0.5) - 1, 0, FOG_SCROLL_ZONES - 1);
                     scroll = _ZoneScroll[zone].xy;
                 }
 
@@ -1931,9 +1941,10 @@ Shader "FogSimulation/FlatFogNS"
             float4 _CascadeShadowSplitSpheres0, _CascadeShadowSplitSpheres1, _CascadeShadowSplitSpheres2, _CascadeShadowSplitSpheres3;
             float4 _CascadeShadowSplitSphereRadii, _MainLightShadowParams;
             float4x4 _FogLightCookieMatrix;
-            float4 _FogLightPos, _FogLightDir, _FogLightCone, _FogLightCookieInfo;
+            float4 _FogLightPos, _FogLightDir, _FogLightCone, _FogLightCookieInfo, _FogLightColor;
             float2 _BakeWorldMin, _BakeWorldMax;
             float _FogFloor, _FogHeight, _UseZones;
+            int _AreaCount;
 
             struct Attributes { uint vertexID : SV_VertexID; };
             struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
@@ -2010,11 +2021,12 @@ Shader "FogSimulation/FlatFogNS"
                 bool warped = _UseRelief > 0.5;
                 if (_UseZones > 0.5)
                 {
-                    float4 zone = LOAD_TEXTURE2D_LOD(_ZoneMapTex, clamp((int2)(IN.uv * 512.0), 0, 511), 0);
-                    int zoneIndex = clamp((int)(zone.b * 32.0 + 0.5) - 1, 0, FOG_MAX_ZONES - 1);
-                    if (zone.b < 0.001) return float4(0.0, 0.0, 0.0, 0.0);
-                    ground = _ZoneHeights[zoneIndex].x;
-                    height = max(_ZoneHeights[zoneIndex].y - ground, 0.05);
+                    float2 mapSize;
+                    _ZoneMapTex.GetDimensions(mapSize.x, mapSize.y);
+                    float4 zone = LOAD_TEXTURE2D_LOD(_ZoneMapTex, clamp((int2)(IN.uv * mapSize), 0, (int2)mapSize - 1), 0);
+                    if (_AreaCount < 1) return float4(0.0, 0.0, 0.0, 0.0);
+                    ground += zone.b * height;
+                    height = max((zone.g - zone.b) * height, 0.05);
                 }
                 if (warped) ground += FogReliefShift(worldXZ);
 
@@ -2031,7 +2043,7 @@ Shader "FogSimulation/FlatFogNS"
                         level *= CookieLevel(SAMPLE_TEXTURE2D_LOD(_FogLightCookie, sampler_FogLightCookie, cookieUV, 0));
                     }
                     if (_FogLightCookieInfo.z > 0.5) level *= SunShadow(p);
-                    return float4(level, 0.0, 0.0, 0.0);
+                    return float4(0.0, 0.0, 0.0, level);
                 }
 
                 float3 toLight = _FogLightPos.xyz - p;
@@ -2055,7 +2067,7 @@ Shader "FogSimulation/FlatFogNS"
                 {
                     level *= CookieLevel(SAMPLE_TEXTURECUBE_LOD(_FogLightCookieCube, sampler_FogLightCookieCube, local, 0));
                 }
-                return float4(level, 0.0, 0.0, 0.0);
+                return float4(_FogLightColor.rgb * level, level);
             }
             ENDHLSL
         }
@@ -2111,6 +2123,152 @@ Shader "FogSimulation/FlatFogNS"
                     if (dot(speed, speed) > dot(result.ba, result.ba)) result.ba = speed;
                 }
                 return result;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogPaintMerge"
+            ZWrite Off ZTest Always Cull Off
+            Blend One One, Zero SrcAlpha
+            BlendOp Max, Add
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment PaintMergeFrag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            TEXTURE2D(_PaintMaskTex);
+            SAMPLER(sampler_PaintMaskTex);
+            float _PaintLayerStrength;
+            #define FOG_PAINT_UNSET 0.97
+            #define FOG_PAINT_DENSITY_SCALE (255.0 / 80.0)
+
+            struct Attributes { uint vertexID : SV_VertexID; };
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes IN)
+            {
+                Varyings OUT;
+                OUT.posCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                return OUT;
+            }
+
+            float4 PaintMergeFrag(Varyings IN) : SV_Target
+            {
+                float4 paint = SAMPLE_TEXTURE2D_LOD(_PaintMaskTex, sampler_PaintMaskTex, IN.uv, 0);
+                float density = paint.a > FOG_PAINT_UNSET ? 1.0 : paint.a * FOG_PAINT_DENSITY_SCALE;
+                return float4(paint.rrr * _PaintLayerStrength, lerp(1.0, density, _PaintLayerStrength));
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogZoneTint"
+            ZWrite Off ZTest Always Cull Off Blend Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment ZoneTintFrag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "FogZoneShapes.hlsl"
+            #include "FogPaintZone.hlsl"
+
+            float4 _ZoneTint[FOG_MAX_ZONES];
+            float2 _BakeWorldMin, _BakeWorldMax;
+
+            struct Attributes { uint vertexID : SV_VertexID; };
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes IN)
+            {
+                Varyings OUT;
+                OUT.posCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                return OUT;
+            }
+
+            float4 ZoneTintFrag(Varyings IN) : SV_Target
+            {
+                float2 worldXZ = lerp(_BakeWorldMin, _BakeWorldMax, IN.uv);
+                float4 blended = float4(0.0, 0.0, 0.0, 0.0);
+                float4 nearest = float4(0.0, 0.0, 0.0, 0.0);
+                float weightSum = 0.0;
+                float nearestDist = 1e10;
+
+                for (int i = 0; i < _ZoneCount; i++)
+                {
+                    float sd = FogZoneDistance(i, worldXZ);
+                    float ramp = _ZoneHeights[i].w > 0.0 ? 0.02 : max(_ZoneExtent[i].w, 0.02);
+                    float w = FogZoneInfluence(sd, ramp);
+                    float4 tint = float4(_ZoneTint[i].rgb * _ZoneTint[i].a, _ZoneTint[i].a);
+                    blended += tint * w;
+                    weightSum += w;
+                    if (sd < nearestDist)
+                    {
+                        nearestDist = sd;
+                        nearest = tint;
+                    }
+                }
+                if (_PaintZone > 0.5) weightSum += FogPaintInfluence(worldXZ, FogPaintMask(worldXZ));
+                return weightSum > 0.001 ? blended / weightSum : nearest;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FogPaintTint"
+            ZWrite Off ZTest Always Cull Off Blend One OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment PaintTintFrag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            TEXTURE2D(_PaintColorTex);
+            SAMPLER(sampler_PaintColorTex);
+            float2 _PaintWorldMin, _PaintWorldMax;
+            float2 _BakeWorldMin, _BakeWorldMax;
+            float _PaintLayerStrength, _PaintColorSoftness;
+            #define FOG_COLOR_TAPS 24
+
+            struct Attributes { uint vertexID : SV_VertexID; };
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes IN)
+            {
+                Varyings OUT;
+                OUT.posCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                return OUT;
+            }
+
+            float4 PaintColorAt(float2 worldXZ)
+            {
+                float2 uv = (worldXZ - _PaintWorldMin) / max(_PaintWorldMax - _PaintWorldMin, float2(0.001, 0.001));
+                float2 edge = min(uv, 1.0 - uv);
+                float4 color = SAMPLE_TEXTURE2D_LOD(_PaintColorTex, sampler_PaintColorTex, saturate(uv), 0);
+                color.rgb *= color.a;
+                return min(edge.x, edge.y) >= 0.0 ? color : float4(0.0, 0.0, 0.0, 0.0);
+            }
+
+            float4 PaintTintFrag(Varyings IN) : SV_Target
+            {
+                float2 worldXZ = lerp(_BakeWorldMin, _BakeWorldMax, IN.uv);
+                float texel = (_BakeWorldMax.x - _BakeWorldMin.x) * abs(ddx(IN.uv.x));
+                float radius = max(_PaintColorSoftness, texel * 0.75);
+                float4 sum = PaintColorAt(worldXZ);
+                float weightSum = 1.0;
+                for (int i = 0; i < FOG_COLOR_TAPS; i++)
+                {
+                    float spread = ((float)i + 0.5) / (float)FOG_COLOR_TAPS;
+                    float turn = (float)i * 2.39996323;
+                    float w = exp(-spread * 2.0);
+                    sum += PaintColorAt(worldXZ + float2(cos(turn), sin(turn)) * radius * sqrt(spread)) * w;
+                    weightSum += w;
+                }
+                return sum / weightSum * _PaintLayerStrength;
             }
             ENDHLSL
         }

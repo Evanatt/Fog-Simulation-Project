@@ -17,9 +17,7 @@ namespace FogSimulation.Editor
                 EditorGUILayout.HelpBox("Use Fog Zones is off, so this zone will not show in Play mode.", MessageType.Warning);
                 if (GUILayout.Button("Turn On Fog Zones"))
                 {
-                    Undo.RecordObject(feature, "Turn On Fog Zones");
-                    feature.settings.useZones = true;
-                    EditorUtility.SetDirty(feature);
+                    FogZoneActions.SetEnabled(feature, true);
                 }
             }
             DrawZoneFields(zone, true);
@@ -57,6 +55,11 @@ namespace FogSimulation.Editor
             if (!zone.useBoundsAsCollider)
                 edgeSoftness = EditorGUILayout.Slider("Edge Softness", zone.edgeSoftness, 0f, 1f);
 
+            bool useColor = EditorGUILayout.Toggle(new GUIContent("Own Color", "This zone uses its own color instead of the one in Fog Appearance. It blends with the fog next to it over the Blend Distance."), zone.useCustomColor);
+            Color zoneColor = zone.customColor;
+            if (zone.useCustomColor)
+                zoneColor = EditorGUILayout.ColorField(new GUIContent("Color"), zone.customColor, true, false, true);
+
             FogZoneWindMode windMode = (FogZoneWindMode)EditorGUILayout.EnumPopup("Wind Mode", zone.windMode);
             Vector2 windDirection = zone.customWindDirection;
             float windSpeed = zone.customWindSpeed;
@@ -87,6 +90,8 @@ namespace FogSimulation.Editor
             zone.maxHeight = maxHeight;
             zone.baseDensity = baseDensity;
             zone.edgeSoftness = edgeSoftness;
+            zone.useCustomColor = useColor;
+            zone.customColor = zoneColor;
             zone.windMode = windMode;
             zone.customWindDirection = windDirection;
             zone.customWindSpeed = windSpeed;

@@ -59,7 +59,10 @@ namespace FogSimulation
         [Range(0f, 1f)]
         public float edgeSoftness = 0.25f;
 
-        public LayerMask layerMask = ~0;
+        public bool useCustomColor = false;
+
+        [ColorUsage(false, true)]
+        public Color customColor = new Color(0.55f, 0.85f, 0.6f, 1f);
 
         [Header("Wind")]
         public FogZoneWindMode windMode = FogZoneWindMode.Global;
@@ -76,6 +79,9 @@ namespace FogSimulation
 
         [Range(0.1f, 10f)]
         public float boundaryFalloffMeters = 1.5f;
+
+        [SerializeField, HideInInspector]
+        private bool pausedWithZones;
 
         [Header("Gizmo")]
         public Color gizmoColor = new Color(0.45f, 0.72f, 0.95f, 0.35f);
@@ -102,6 +108,12 @@ namespace FogSimulation
         public float WorldMaxY => transform.position.y + Mathf.Max(maxHeight, minHeight + 0.1f);
         public float Height => Mathf.Max(maxHeight - minHeight, 0.1f);
         public Vector2 WindScroll { get; set; }
+
+        public bool PausedWithZones
+        {
+            get => pausedWithZones;
+            set => pausedWithZones = value;
+        }
         public Vector2 CenterXZ => new Vector2(transform.position.x, transform.position.z);
 
         public float Inradius
@@ -113,11 +125,6 @@ namespace FogSimulation
                 Vector3 ext = GetWorldBounds().extents;
                 return Mathf.Max(Mathf.Min(ext.x, ext.z), 0.25f);
             }
-        }
-
-        public bool OverlapsHeight(float floorY, float topY)
-        {
-            return WorldMaxY >= floorY && WorldMinY <= topY;
         }
 
         public void GetYawCosSin(out float cosYaw, out float sinYaw)
@@ -213,6 +220,22 @@ namespace FogSimulation
             float dx = worldPos.x - transform.position.x;
             float dz = worldPos.z - transform.position.z;
             return new Vector2(dx * c - dz * s, dx * s + dz * c);
+        }
+
+        public bool ContainsXZ(Vector2 worldXZ)
+        {
+            Vector2 p = TransformWorldToLocalXZ(new Vector3(worldXZ.x, 0f, worldXZ.y));
+            if (shape == FogZoneShape.Cylinder) return p.sqrMagnitude <= radius * radius;
+            if (shape != FogZoneShape.Polygon) return Mathf.Abs(p.x) <= width * 0.5f && Mathf.Abs(p.y) <= depth * 0.5f;
+
+            bool inside = false;
+            for (int i = 0, k = polygonPoints.Count - 1; i < polygonPoints.Count; k = i++)
+            {
+                Vector2 a = polygonPoints[i];
+                Vector2 b = polygonPoints[k];
+                if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+            }
+            return inside;
         }
 
         public void EnsurePolygonValid()

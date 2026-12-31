@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace FogSimulation
 {
@@ -27,7 +29,22 @@ namespace FogSimulation
         Add = 0,
         Erase = 1,
         Smooth = 2,
-        Density = 3
+        Density = 3,
+        Color = 4
+    }
+
+    public enum FogEraseTarget
+    {
+        [InspectorName("Fog and Color")] FogAndColor = 0,
+        [InspectorName("Only Color")] OnlyColor = 1,
+        [InspectorName("Only Fog")] OnlyFog = 2
+    }
+
+    public enum FogPaintBlend
+    {
+        Merge = 0,
+        OnlyInsideZones = 1,
+        CutFromZones = 2
     }
 
     [Serializable]
@@ -41,9 +58,6 @@ namespace FogSimulation
 
         #region Simulation
         [Header("Simulation")]
-        [Range(128, 512)]
-        public int simulationResolution = 512;
-
         [Range(0f, 3f)]
         public float curlStrength = 0.8f;
 
@@ -58,9 +72,6 @@ namespace FogSimulation
 
         [Range(0f, 3f)]
         public float ambientEddies = 1f;
-
-        [HideInInspector]
-        public float dissipationRate = 0.02f;
         #endregion
 
         #region Noise
@@ -147,13 +158,30 @@ namespace FogSimulation
         public bool useZones = false;
 
         [Range(20f, 1000f)]
-        public float zoneViewDistance = 250f;
+        public float viewDistance = 500f;
+
+        [Range(0f, 10f)]
+        public float zoneBlendDistance = 2f;
         #endregion
 
         #region PaintMask
         [Header("Paint Mask")]
         public bool enablePaintMask = false;
-        public Texture2D paintMaskAsset;
+
+        [SerializeField, HideInInspector, FormerlySerializedAs("paintMaskAsset")]
+        private Texture2D singlePaintMask;
+
+        [SerializeField]
+        private List<FogPaintLayer> paintLayers = new List<FogPaintLayer>();
+        public int activePaintLayer;
+
+        [Range(0f, 5f)]
+        public float paintColorSoftness = 0.5f;
+
+        [Range(0.1f, 3f)]
+        public float bakedLightStrength = 1f;
+
+        public FogPaintBlend paintBlend = FogPaintBlend.Merge;
         public string paintTargetTag = "ground";
         public int paintResolution = 512;
         public Vector2 paintWorldMin = new Vector2(-50f, -50f);
@@ -180,7 +208,70 @@ namespace FogSimulation
         [HideInInspector]
         public float reliefMaxY;
 
-        public bool ReliefActive => enablePaintMask && useTerrainFog && paintMaskAsset != null && reliefMapAsset != null;
+        public List<FogPaintLayer> PaintLayers
+        {
+            get
+            {
+                paintLayers = FogPaintLayer.Upgrade(paintLayers, ref singlePaintMask);
+                return paintLayers;
+            }
+            set
+            {
+                singlePaintMask = null;
+                paintLayers = value ?? new List<FogPaintLayer>();
+            }
+        }
+
+        public FogPaintLayer ActiveLayer
+        {
+            get
+            {
+                List<FogPaintLayer> layers = PaintLayers;
+                return layers.Count > 0 ? layers[Mathf.Clamp(activePaintLayer, 0, layers.Count - 1)] : null;
+            }
+        }
+
+        public Texture2D ActivePaintMask
+        {
+            get => ActiveLayer?.mask;
+            set => EnsureActiveLayer().mask = value;
+        }
+
+        public bool HasPaintedFog
+        {
+            get
+            {
+                List<FogPaintLayer> layers = PaintLayers;
+                for (int i = 0; i < layers.Count; i++)
+                    if (layers[i].AddsFog) return true;
+                return false;
+            }
+        }
+
+        public bool HasPaintedColor
+        {
+            get
+            {
+                List<FogPaintLayer> layers = PaintLayers;
+                for (int i = 0; i < layers.Count; i++)
+                    if (layers[i].AddsColor || layers[i].AddsZoneColor) return true;
+                return false;
+            }
+        }
+
+        public FogPaintLayer EnsureActiveLayer()
+        {
+            if (PaintLayers.Count == 0) paintLayers.Add(new FogPaintLayer());
+            return ActiveLayer;
+        }
+
+        public bool PaintActive => enablePaintMask && HasPaintedFog;
+
+        public bool PaintAddsFog => PaintActive && (!useZones || paintBlend == FogPaintBlend.Merge);
+
+        public bool UsesAreas => useZones || PaintActive;
+
+        public bool ReliefActive => enablePaintMask && useTerrainFog && reliefMapAsset != null;
         #endregion
 
         #region Walls
@@ -250,6 +341,14 @@ namespace FogSimulation
 
         public bool lightUseDirectional = true;
         public bool lightUseShadows = true;
+
+        public bool lightTint = false;
+
+        [Range(0f, 3f)]
+        public float lightTintStrength = 1f;
+
+        public bool LightThinsFog => enableLightReaction && lightInfluence > 0.001f;
+        public bool LightTintsFog => lightTint && lightTintStrength > 0.001f;
         #endregion
 
         #region PlayerInteraction
@@ -262,12 +361,6 @@ namespace FogSimulation
 
         [Range(0f, 5f)]
         public float jumpImpactStrength = 2.5f;
-
-        [HideInInspector]
-        public float playerRadiusMeters = 2.0f;
-
-        [HideInInspector]
-        public float playerDisplacementRadius = 0.08f;
         #endregion
 
         #region Physics

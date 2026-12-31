@@ -42,7 +42,14 @@ void AddRaySpan(float enter, float leave, inout float spanStart[FOG_RAY_SPANS], 
     [unroll]
     for (int k = 0; k < FOG_RAY_SPANS; k++)
     {
-        if (enter < spanStart[k])
+        if (enter <= spanEnd[k] && leave >= spanStart[k])
+        {
+            spanStart[k] = min(spanStart[k], enter);
+            spanEnd[k] = max(spanEnd[k], leave);
+            enter = 1e9;
+            leave = -1e9;
+        }
+        else if (enter < spanStart[k])
         {
             float s = spanStart[k];
             float e = spanEnd[k];

@@ -1,5 +1,6 @@
 #pragma warning disable CS0672
 #pragma warning disable CS0618
+using System.Collections.Generic;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -12,13 +13,17 @@ namespace FogSimulation
     public partial class FogSimulationPass : ScriptableRenderPass
     {
         #region LightConstants
-        private const int MAX_FOG_LIGHTS = 12;
+        private const int MAX_FOG_LIGHTS = 32;
         private const int LIGHT_MAP_RES = 256;
+        private const int LIGHT_FAR_RES = 512;
         private const int LIGHT_BAKE_PASS = 16;
         private const int AlphaFormatSrgb = 54;
         private const int AlphaFormatUnorm = 55;
 
         private static readonly int s_FogLightTex = Shader.PropertyToID("_FogLightTex");
+        private static readonly int s_FogLightFarTex = Shader.PropertyToID("_FogLightFarTex");
+        private static readonly int s_FogLightColor = Shader.PropertyToID("_FogLightColor");
+        private static readonly int s_LightTint = Shader.PropertyToID("_LightTint");
         private static readonly int s_LightInfluence = Shader.PropertyToID("_LightInfluence");
         private static readonly int s_LightThicken = Shader.PropertyToID("_LightThicken");
         private static readonly int s_LightThreshold = Shader.PropertyToID("_LightThreshold");
@@ -39,6 +44,7 @@ namespace FogSimulation
             public int count;
             public readonly Vector4[] position = new Vector4[MAX_FOG_LIGHTS];
             public readonly Vector4[] direction = new Vector4[MAX_FOG_LIGHTS];
+            public readonly Vector4[] color = new Vector4[MAX_FOG_LIGHTS];
             public readonly Vector4[] cone = new Vector4[MAX_FOG_LIGHTS];
             public readonly Vector4[] cookieInfo = new Vector4[MAX_FOG_LIGHTS];
             public readonly Matrix4x4[] cookieMatrix = new Matrix4x4[MAX_FOG_LIGHTS];
@@ -64,9 +70,10 @@ namespace FogSimulation
         {
             if (_lightNearHandle != null && _lightNearHandle.rt != null && _lightFarHandle != null && _lightFarHandle.rt != null) return;
 
-            var desc = new RenderTextureDescriptor(LIGHT_MAP_RES, LIGHT_MAP_RES, GraphicsFormat.R16_SFloat, GraphicsFormat.None)
+            var desc = new RenderTextureDescriptor(LIGHT_MAP_RES, LIGHT_MAP_RES, GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.None)
             { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
             RenderingUtils.ReAllocateHandleIfNeeded(ref _lightNearHandle, desc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogLightNear");
+            desc.width = desc.height = LIGHT_FAR_RES;
             RenderingUtils.ReAllocateHandleIfNeeded(ref _lightFarHandle, desc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogLightFar");
         }
 
@@ -84,6 +91,7 @@ namespace FogSimulation
         private void ApplyLightUniforms()
         {
             _material.SetFloat(s_LightInfluence, Settings.enableLightReaction ? Settings.lightInfluence : 0f);
+            _material.SetFloat(s_LightTint, Settings.LightTintsFog ? Settings.lightTintStrength : 0f);
             _material.SetFloat(s_LightThicken, Settings.lightMode == FogLightMode.Thicken ? 1f : 0f);
             _material.SetFloat(s_LightThreshold, Settings.lightThreshold);
             _material.SetFloat(s_LightFull, Mathf.Max(Settings.lightFull, Settings.lightThreshold + 0.05f));
@@ -99,10 +107,13 @@ namespace FogSimulation
                 bool directional = item.lightType == LightType.Directional;
                 bool spot = item.lightType == LightType.Spot;
                 if (!directional && !spot && item.lightType != LightType.Point) continue;
-                if (directional && !Settings.lightUseDirectional) continue;
+                if (directional && !(Settings.lightUseDirectional && Settings.LightThinsFog)) continue;
 
                 float intensity = item.finalColor.maxColorComponent;
                 if (intensity < 0.001f) continue;
+
+                bool baked = !directional && Settings.LightTintsFog && IsLightBaked(item.localToWorldMatrix.GetColumn(3), item.range);
+                if (baked && !Settings.LightThinsFog) continue;
 
                 Light light = item.light;
                 Matrix4x4 toWorld = item.localToWorldMatrix;
@@ -118,6 +129,8 @@ namespace FogSimulation
 
                 _lights.position[count] = new Vector4(position.x, position.y, position.z, kind);
                 _lights.direction[count] = new Vector4(forward.x, forward.y, forward.z, intensity);
+                Color tint = item.finalColor / intensity;
+                _lights.color[count] = baked ? Vector4.zero : new Vector4(tint.r, tint.g, tint.b, 1f);
                 _lights.cone[count] = new Vector4(1f / Mathf.Max(item.range * item.range, 0.0001f), outer, 1f / Mathf.Max(inner - outer, 0.001f), item.range);
                 CollectCookie(count, light, item, directional, spot, shadows);
                 count++;
@@ -126,6 +139,15 @@ namespace FogSimulation
             for (int i = count; i < _lights.count; i++)
                 _lights.cookie[i] = null;
             _lights.count = count;
+        }
+
+        private bool IsLightBaked(Vector3 position, float range)
+        {
+            if (!Settings.enablePaintMask) return false;
+            List<FogPaintLayer> layers = Settings.PaintLayers;
+            for (int i = 0; i < layers.Count; i++)
+                if (layers[i].ReplacesLights && layers[i].HasBaked(position, range)) return true;
+            return false;
         }
 
         private void CollectCookie(int index, Light light, in VisibleLight item, bool directional, bool spot, float shadows)
@@ -202,6 +224,7 @@ namespace FogSimulation
                 s_SharedPropertyBlock.SetVector(s_BakeWorldMax, d.bakeMax);
                 s_SharedPropertyBlock.SetVector(s_FogLightPos, position);
                 s_SharedPropertyBlock.SetVector(s_FogLightDir, set.direction[i]);
+                s_SharedPropertyBlock.SetVector(s_FogLightColor, set.color[i]);
                 s_SharedPropertyBlock.SetVector(s_FogLightCone, set.cone[i]);
                 s_SharedPropertyBlock.SetVector(s_FogLightCookieInfo, set.cookieInfo[i]);
                 s_SharedPropertyBlock.SetMatrix(s_FogLightCookieMatrix, set.cookieMatrix[i]);
