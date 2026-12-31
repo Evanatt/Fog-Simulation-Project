@@ -19,7 +19,7 @@ namespace FogSimulation.Editor
 
         private sealed class Step
         {
-            public string Title;
+            public bool Needed;
             public Func<FogSetupResult> Check;
             public Action Fix;
             public Label Icon;
@@ -31,8 +31,9 @@ namespace FogSimulation.Editor
         #region State
         private const string SeenKey = "FogSimulation.SetupSeen";
         private const string AlwaysKey = "FogSimulation.SetupAlways";
+        private const string ScenarioKey = "FogSimulation.SetupScenario";
         private const string OpenedKey = "FogSimulation.SetupOpened";
-        private const string SetupVersion = "1";
+        private const string SetupVersion = "2";
         private const long RefreshMs = 1000;
 
         [SerializeField] private Tab _tab = Tab.Setup;
@@ -46,6 +47,7 @@ namespace FogSimulation.Editor
         private Label _detail;
         private VisualElement _bar;
         private Button _setUp;
+        private FogSetupScenario _scenario;
 
         private static bool Dark => EditorGUIUtility.isProSkin;
         private static Color Accent => new Color(0.36f, 0.56f, 0.95f);
@@ -100,6 +102,13 @@ namespace FogSimulation.Editor
         #region Lifecycle
         private void CreateGUI()
         {
+            _scenario = LoadScenario();
+            Rebuild();
+            rootVisualElement.schedule.Execute(() => Refresh(false)).Every(RefreshMs);
+        }
+
+        private void Rebuild()
+        {
             VisualElement root = rootVisualElement;
             root.Clear();
             _tabButtons.Clear();
@@ -111,7 +120,6 @@ namespace FogSimulation.Editor
             root.Add(_content);
             root.Add(BuildFooter());
             ShowTab(_tab);
-            root.schedule.Execute(() => Refresh(false)).Every(RefreshMs);
         }
 
         private void OnFocus() => Refresh(false);
@@ -122,7 +130,7 @@ namespace FogSimulation.Editor
         #endregion
 
         #region Frame
-        private static VisualElement BuildHeader()
+        private VisualElement BuildHeader()
         {
             var header = new VisualElement();
             header.style.backgroundColor = new Color(0.11f, 0.14f, 0.22f);
@@ -135,14 +143,39 @@ namespace FogSimulation.Editor
             title.style.fontSize = 20f;
             title.style.unityFontStyleAndWeight = FontStyle.Bold;
             title.style.color = Color.white;
-            header.Add(title);
+            title.style.flexGrow = 1f;
+            var top = new VisualElement();
+            top.style.flexDirection = FlexDirection.Row;
+            top.style.alignItems = Align.Center;
+            top.Add(title);
+            top.Add(NewLanguageButton("English", false));
+            top.Add(NewLanguageButton("Espa\u00f1ol", true));
+            header.Add(top);
 
-            var subtitle = new Label("Get the fog working in this project and scene.");
+            var subtitle = new Label(FogSetupText.T("Get the fog working in this project and scene."));
             subtitle.style.color = new Color(0.72f, 0.78f, 0.9f);
             subtitle.style.marginTop = 2f;
             subtitle.style.whiteSpace = WhiteSpace.Normal;
             header.Add(subtitle);
             return header;
+        }
+
+        private Button NewLanguageButton(string text, bool spanish)
+        {
+            bool active = FogSetupText.Spanish == spanish;
+            var button = new Button(() =>
+            {
+                if (FogSetupText.Spanish == spanish) return;
+                FogSetupText.Spanish = spanish;
+                Rebuild();
+            }) { text = text };
+            button.style.height = 22f;
+            button.style.marginLeft = 4f;
+            button.style.marginRight = 0f;
+            button.style.color = active ? Color.white : new Color(0.72f, 0.78f, 0.9f);
+            button.style.backgroundColor = active ? Accent : new Color(1f, 1f, 1f, 0.08f);
+            Border(button, 0f, Color.clear, 4f);
+            return button;
         }
 
         private VisualElement BuildTabs()
@@ -153,9 +186,9 @@ namespace FogSimulation.Editor
             row.style.borderBottomWidth = 1f;
             row.style.borderBottomColor = Line;
             row.style.paddingLeft = 10f;
-            AddTab(row, Tab.Setup, "Setup");
-            AddTab(row, Tab.Guide, "Guide");
-            AddTab(row, Tab.Help, "Help");
+            AddTab(row, Tab.Setup, FogSetupText.T("Setup"));
+            AddTab(row, Tab.Guide, FogSetupText.T("Guide"));
+            AddTab(row, Tab.Help, FogSetupText.T("Help"));
             return row;
         }
 
@@ -185,10 +218,10 @@ namespace FogSimulation.Editor
             footer.style.borderTopColor = Line;
             Pad(footer, 6f, 12f);
 
-            var toggle = new Toggle { text = "Open when the project starts", value = OpensEveryTime };
+            var toggle = new Toggle { text = FogSetupText.T("Open when the project starts"), value = OpensEveryTime };
             toggle.RegisterValueChangedCallback(change => OpensEveryTime = change.newValue);
             footer.Add(toggle);
-            footer.Add(new Button(FogSimulationEditorWindow.Open) { text = "Open Fog Settings" });
+            footer.Add(new Button(FogSimulationEditorWindow.Open) { text = FogSetupText.T("Open Fog Settings") });
             return footer;
         }
 
@@ -215,6 +248,7 @@ namespace FogSimulation.Editor
         #region SetupTab
         private void BuildSetup()
         {
+            BuildScenarios();
             VisualElement summary = NewCard();
             summary.style.backgroundColor = AccentSoft;
             _headline = new Label();
@@ -237,8 +271,8 @@ namespace FogSimulation.Editor
             track.Add(_bar);
             summary.Add(track);
 
-            _setUp = new Button(() => Run(FogSetupActions.SetUpEverything)) { text = "Set Up Everything" };
-            _setUp.tooltip = "Does every step that needs no choice from you. You can undo the scene changes.";
+            _setUp = new Button(() => Run(() => FogSetupActions.SetUp(_scenario))) { text = FogSetupText.T("Set It Up for Me") };
+            _setUp.tooltip = FogSetupText.T("Does every needed step that has nothing for you to choose. You can undo the scene changes.");
             _setUp.style.height = 32f;
             _setUp.style.marginTop = 10f;
             _setUp.style.marginLeft = 0f;
@@ -250,19 +284,79 @@ namespace FogSimulation.Editor
             summary.Add(_setUp);
             _content.Add(summary);
 
-            VisualElement project = NewSection("This project", "Only once per project.");
-            AddStep(project, "Universal Render Pipeline", FogSetupActions.CheckPipeline, FogSetupActions.FixPipeline);
-            AddStep(project, "Render Graph", FogSetupActions.CheckRenderGraph, FogSetupActions.FixRenderGraph);
-            AddStep(project, "Fog in the renderer", FogSetupActions.CheckFeature, FogSetupActions.FixFeature);
-            AddStep(project, "Ground tag", FogSetupActions.CheckTag, FogSetupActions.FixTag);
-            AddStep(project, "Layer for objects the fog ignores", FogSetupActions.CheckLayer, FogSetupActions.FixLayer);
+            VisualElement needed = NewSection(FogSetupText.T("Needed"), FogSetupText.T("What this kind of scene uses."));
+            VisualElement optional = NewSection(FogSetupText.T("Optional"), FogSetupText.T("The fog works without these. Add them if you want what they do."));
+            AddStep(needed, optional, FogSetupTask.Pipeline, "Universal Render Pipeline", FogSetupActions.CheckPipeline, FogSetupActions.FixPipeline);
+            AddStep(needed, optional, FogSetupTask.RenderGraph, "Render Graph", FogSetupActions.CheckRenderGraph, FogSetupActions.FixRenderGraph);
+            AddStep(needed, optional, FogSetupTask.Renderer, FogSetupText.T("Fog in the renderer"), FogSetupActions.CheckFeature, FogSetupActions.FixFeature);
+            AddStep(needed, optional, FogSetupTask.Tag, FogSetupText.T("Ground tag"), FogSetupActions.CheckTag, FogSetupActions.FixTag);
+            AddStep(needed, optional, FogSetupTask.Floor, FogSetupText.T("Floor"), FogSetupActions.CheckGround, FogSetupActions.FixGround);
+            AddStep(needed, optional, FogSetupTask.Paint, FogSetupText.T("Painted fog"), FogSetupActions.CheckPaint, FogSetupActions.FixPaint);
+            AddStep(needed, optional, FogSetupTask.Area, FogSetupText.T("Fog Zone"), FogSetupActions.CheckArea, FogSetupActions.FixArea);
+            AddStep(needed, optional, FogSetupTask.Controller, "Fog Controller", FogSetupActions.CheckController, FogSetupActions.FixController);
+            AddStep(needed, optional, FogSetupTask.Player, FogSetupText.T("Player"), FogSetupActions.CheckPlayer, FogSetupActions.FixPlayer);
+            AddStep(needed, optional, FogSetupTask.Walls, FogSetupText.T("Walls"), FogSetupActions.CheckWalls, FogSetupActions.FixWalls);
+            AddStep(needed, optional, FogSetupTask.Layer, FogSetupText.T("Layer for objects the fog ignores"), FogSetupActions.CheckLayer, FogSetupActions.FixLayer);
+        }
 
-            VisualElement scene = NewSection("This scene", "Repeat it in each scene that has fog.");
-            AddStep(scene, "Fog Controller", FogSetupActions.CheckController, FogSetupActions.FixController);
-            AddStep(scene, "Player", FogSetupActions.CheckPlayer, FogSetupActions.FixPlayer);
-            AddStep(scene, "Floor", FogSetupActions.CheckGround, FogSetupActions.FixGround);
-            AddStep(scene, "Fog area", FogSetupActions.CheckArea, FogSetupActions.FixArea);
-            AddStep(scene, "Walls", FogSetupActions.CheckWalls, FogSetupActions.FixWalls);
+        private void BuildScenarios()
+        {
+            Label heading = NewHeading(FogSetupText.T("What do you want to make?"));
+            heading.style.marginTop = 0f;
+            _content.Add(heading);
+            Label note = NewText(FogSetupText.T("Choose the closest one and only its steps count as needed. You can change it at any time."));
+            note.style.marginBottom = 6f;
+            _content.Add(note);
+
+            foreach (FogSetupGuide.Scenario item in FogSetupGuide.Scenarios)
+            {
+                FogSetupScenario id = item.Id;
+                bool active = id == _scenario;
+                var button = new Button(() => ChooseScenario(id)) { text = string.Empty };
+                button.style.flexDirection = FlexDirection.Column;
+                button.style.alignItems = Align.Stretch;
+                button.style.marginLeft = 0f;
+                button.style.marginRight = 0f;
+                button.style.marginTop = 0f;
+                button.style.marginBottom = 4f;
+                button.style.backgroundColor = active ? AccentSoft : Card;
+                Border(button, 1f, active ? Accent : Line, 6f);
+                Pad(button, 7f, 12f);
+
+                var name = new Label(FogSetupText.T(item.Title));
+                name.style.unityFontStyleAndWeight = FontStyle.Bold;
+                name.style.unityTextAlign = TextAnchor.MiddleLeft;
+                name.pickingMode = PickingMode.Ignore;
+                button.Add(name);
+                if (active)
+                {
+                    Label description = NewText(FogSetupText.T(item.Description));
+                    description.style.unityTextAlign = TextAnchor.MiddleLeft;
+                    description.pickingMode = PickingMode.Ignore;
+                    button.Add(description);
+                }
+                _content.Add(button);
+            }
+
+            var gap = new VisualElement();
+            gap.style.height = 8f;
+            _content.Add(gap);
+        }
+
+        private void ChooseScenario(FogSetupScenario scenario)
+        {
+            _scenario = scenario;
+            EditorUserSettings.SetConfigValue(ScenarioKey, scenario.ToString());
+            ShowTab(Tab.Setup);
+        }
+
+        private static FogSetupScenario LoadScenario()
+        {
+            if (Enum.TryParse(EditorUserSettings.GetConfigValue(ScenarioKey), out FogSetupScenario saved)) return saved;
+            FogSimulationFeature feature = FogSetupActions.Feature;
+            if (feature == null) return FogSetupScenario.Area;
+            if (feature.settings.enableWalls) return FogSetupScenario.Interior;
+            return feature.settings.enablePaintMask && !feature.settings.useZones ? FogSetupScenario.Paint : FogSetupScenario.Area;
         }
 
         private VisualElement NewSection(string title, string note)
@@ -278,8 +372,10 @@ namespace FogSimulation.Editor
             return card;
         }
 
-        private void AddStep(VisualElement parent, string title, Func<FogSetupResult> check, Action fix)
+        private void AddStep(VisualElement needed, VisualElement optional, FogSetupTask task, string title, Func<FogSetupResult> check, Action fix)
         {
+            bool isNeeded = FogSetupGuide.Needs(_scenario, task);
+            VisualElement parent = isNeeded ? needed : optional;
             var row = new VisualElement();
             row.style.flexDirection = FlexDirection.Row;
             row.style.alignItems = Align.Center;
@@ -318,7 +414,7 @@ namespace FogSimulation.Editor
             button.style.overflow = Overflow.Hidden;
             row.Add(button);
             parent.Add(row);
-            _steps.Add(new Step { Title = title, Check = check, Fix = fix, Icon = icon, Message = message, Button = button });
+            _steps.Add(new Step { Needed = isNeeded, Check = check, Fix = fix, Icon = icon, Message = message, Button = button });
         }
 
         private void Run(Action action)
@@ -340,7 +436,7 @@ namespace FogSimulation.Editor
             _signature.Clear();
             for (int i = 0; i < results.Length; i++)
             {
-                results[i] = _steps[i].Check();
+                results[i] = Weigh(_steps[i].Check(), _steps[i].Needed);
                 _signature.Append((int)results[i].State).Append(results[i].Message).Append('|').Append(results[i].Button).Append('|');
             }
 
@@ -349,19 +445,28 @@ namespace FogSimulation.Editor
             _shownSignature = signature;
 
             int missing = 0;
+            int needed = 0;
             for (int i = 0; i < results.Length; i++)
             {
+                if (_steps[i].Needed) needed++;
                 if (results[i].State == FogSetupState.Missing) missing++;
                 Show(_steps[i], results[i]);
             }
 
             bool ready = missing == 0;
-            _headline.text = ready ? "The fog is ready" : missing == 1 ? "1 step left" : $"{missing} steps left";
+            _headline.text = ready ? FogSetupText.T("The fog is ready") : missing == 1 ? FogSetupText.T("1 step left") : FogSetupText.T("{0} steps left", missing);
             _detail.text = ready
-                ? "Press Play and walk through it. Pick a look in Fog Settings, or read the Guide to add walls, doors and effects."
-                : "Set up everything at once, or go step by step below.";
-            _bar.style.width = Length.Percent(100f * (results.Length - missing) / results.Length);
+                ? FogSetupText.T("Press Play to see it. Pick a look in Fog Settings, or read the Guide to see what else you can do.")
+                : FogSetupText.T("Let it set up what it can, or go step by step below.");
+            _bar.style.width = Length.Percent(100f * (needed - missing) / Mathf.Max(needed, 1));
             _setUp.style.display = ready ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+
+        private static FogSetupResult Weigh(FogSetupResult result, bool needed)
+        {
+            if (result.State == FogSetupState.Done) return result;
+            if (!needed) return new FogSetupResult(FogSetupState.Suggested, result.Message, result.Button);
+            return result.Button != null ? new FogSetupResult(FogSetupState.Missing, result.Message, result.Button) : result;
         }
 
         private static void Show(Step step, FogSetupResult result)
@@ -384,15 +489,22 @@ namespace FogSimulation.Editor
             {
                 FogSetupGuide.Topic topic = FogSetupGuide.Topics[i];
                 VisualElement card = NewCard();
-                var foldout = new Foldout { text = topic.Title, value = i == 0 };
+                var foldout = new Foldout { text = FogSetupText.T(topic.Title), value = i == 0 };
                 Label header = foldout.Q<Toggle>().Q<Label>();
                 if (header != null) header.style.unityFontStyleAndWeight = FontStyle.Bold;
 
-                Label summary = NewText(topic.Summary);
+                Label summary = NewText(FogSetupText.T(topic.Summary));
                 summary.style.marginBottom = 4f;
                 foldout.Add(summary);
+                if (topic.BestFor != null)
+                {
+                    Label best = NewText(FogSetupText.T("Best for: {0}", FogSetupText.T(topic.BestFor)));
+                    best.style.color = Accent;
+                    best.style.marginBottom = 4f;
+                    foldout.Add(best);
+                }
                 for (int s = 0; s < topic.Steps.Length; s++)
-                    foldout.Add(NewNumbered(s + 1, topic.Steps[s]));
+                    foldout.Add(NewNumbered(s + 1, FogSetupText.T(topic.Steps[s])));
                 card.Add(foldout);
                 _content.Add(card);
             }
@@ -422,19 +534,20 @@ namespace FogSimulation.Editor
         #region HelpTab
         private void BuildHelp()
         {
-            if (FogSetupActions.HasDemoScene)
-                AddAction("Demo scene", "See the fog, the walls and the player working together.", "Open", () => Run(FogSetupActions.OpenDemoScene));
-            AddAction("Fog settings", "Presets, zones, walls, light and every other option.", "Open", FogSimulationEditorWindow.Open);
-            AddAction("Setup report", "Copies the state of each step and your Unity version, to paste in a support message.", "Copy", CopyReport);
-
-            if (!FogSetupGuide.HasLinks) return;
-            _content.Add(NewHeading("Online"));
+            Label contact = NewHeading(FogSetupText.T("Contact and links"));
+            contact.style.marginTop = 0f;
+            _content.Add(contact);
             foreach (FogSetupGuide.Link link in FogSetupGuide.Links)
             {
                 if (!link.IsReady) continue;
                 string url = link.Url;
-                AddAction(link.Label, link.Description, "Open", () => Application.OpenURL(url));
+                AddAction(FogSetupText.T(link.Label), FogSetupText.T(link.Description), FogSetupText.T("Open"), () => Application.OpenURL(url));
             }
+
+            _content.Add(NewHeading(FogSetupText.T("In this project")));
+            if (FogSetupActions.HasDemoScene)
+                AddAction(FogSetupText.T("Demo scene"), FogSetupText.T("See the fog, the walls and the player working together."), FogSetupText.T("Open"), () => Run(FogSetupActions.OpenDemoScene));
+            AddAction(FogSetupText.T("Fog settings"), FogSetupText.T("Presets, zones, walls, light and every other option."), FogSetupText.T("Open"), FogSimulationEditorWindow.Open);
         }
 
         private void AddAction(string title, string description, string label, Action action)
@@ -458,29 +571,6 @@ namespace FogSimulation.Editor
             button.style.marginLeft = 10f;
             card.Add(button);
             _content.Add(card);
-        }
-
-        private void CopyReport()
-        {
-            var report = new StringBuilder();
-            report.AppendLine($"Unity {Application.unityVersion}, {SystemInfo.graphicsDeviceType}, {SystemInfo.graphicsDeviceName}");
-            Append(report, "Universal Render Pipeline", FogSetupActions.CheckPipeline());
-            Append(report, "Render Graph", FogSetupActions.CheckRenderGraph());
-            Append(report, "Renderer", FogSetupActions.CheckFeature());
-            Append(report, "Ground tag", FogSetupActions.CheckTag());
-            Append(report, "Ignore layer", FogSetupActions.CheckLayer());
-            Append(report, "Fog Controller", FogSetupActions.CheckController());
-            Append(report, "Player", FogSetupActions.CheckPlayer());
-            Append(report, "Floor", FogSetupActions.CheckGround());
-            Append(report, "Fog area", FogSetupActions.CheckArea());
-            Append(report, "Walls", FogSetupActions.CheckWalls());
-            EditorGUIUtility.systemCopyBuffer = report.ToString();
-            ShowNotification(new GUIContent("Report copied"));
-        }
-
-        private static void Append(StringBuilder report, string title, FogSetupResult result)
-        {
-            report.AppendLine($"{title}: {result.State}. {result.Message}");
         }
         #endregion
 

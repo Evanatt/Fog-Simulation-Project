@@ -49,6 +49,12 @@ namespace FogSimulation.Editor
             w.Show();
         }
 
+        public static void OpenPaint()
+        {
+            Open();
+            GetWindow<FogSimulationEditorWindow>()._showPaint = true;
+        }
+
         private void OnEnable()
         {
             RefreshPresets();
@@ -477,6 +483,10 @@ namespace FogSimulation.Editor
         {
             new GUIContent("Fine (0.12 m)"), new GUIContent("Normal (0.25 m)"), new GUIContent("Coarse (0.5 m)"), new GUIContent("Very Coarse (1 m)")
         };
+        private static readonly GUIContent[] s_WallFilterLabels =
+        {
+            new GUIContent("On These Layers"), new GUIContent("With These Tags"), new GUIContent("On These Layers or With These Tags")
+        };
         private static readonly float[] s_WallDetailValues = { 0.125f, 0.25f, 0.5f, 1f };
 
         private static void DrawLightSection(FogSimulationSettings s)
@@ -536,11 +546,7 @@ namespace FogSimulation.Editor
                 EditorGUILayout.LabelField("1. Find the walls", EditorStyles.boldLabel);
                 DrawWallStatus(s);
 
-                int layers = EditorGUILayout.MaskField(
-                    new GUIContent("Layers", "Only colliders on these layers count as walls."),
-                    UnityEditorInternal.InternalEditorUtility.LayerMaskToConcatenatedLayersMask(s.wallMask),
-                    UnityEditorInternal.InternalEditorUtility.layers);
-                s.wallMask = UnityEditorInternal.InternalEditorUtility.ConcatenatedLayersMaskToLayerMask(layers);
+                DrawWallFilter(s);
 
                 s.wallMinHeight = EditorGUILayout.Slider(
                     new GUIContent("Ignore Below (m)", "Objects lower than this do not stop the fog, such as steps or small rocks."),
@@ -568,6 +574,45 @@ namespace FogSimulation.Editor
             }
         }
 
+        private static void DrawWallFilter(FogSimulationSettings s)
+        {
+            s.wallFilter = (FogWallFilter)EditorGUILayout.Popup(
+                new GUIContent("Walls Are", "How your project tells walls apart from other objects."), (int)s.wallFilter, s_WallFilterLabels);
+
+            using (new EditorGUI.IndentLevelScope())
+            {
+                if (s.wallFilter != FogWallFilter.Tags)
+                {
+                    int layers = EditorGUILayout.MaskField(
+                        new GUIContent("Layers", "Objects with a Collider on these layers count as walls. Everything means every object with a Collider."),
+                        UnityEditorInternal.InternalEditorUtility.LayerMaskToConcatenatedLayersMask(s.wallMask),
+                        UnityEditorInternal.InternalEditorUtility.layers);
+                    s.wallMask = UnityEditorInternal.InternalEditorUtility.ConcatenatedLayersMaskToLayerMask(layers);
+                    if (s.wallFilter == FogWallFilter.LayersOrTags && s.wallMask.value == ~0)
+                        EditorGUILayout.HelpBox("Every layer is selected, so the tags change nothing. Choose fewer layers.", MessageType.Warning);
+                }
+                if (s.wallFilter != FogWallFilter.Layers) DrawWallTags(s);
+            }
+        }
+
+        private static void DrawWallTags(FogSimulationSettings s)
+        {
+            if (s.wallTags == null) s.wallTags = new string[0];
+            int remove = -1;
+            for (int i = 0; i < s.wallTags.Length; i++)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    s.wallTags[i] = EditorGUILayout.TagField(new GUIContent(i == 0 ? "Tags" : " ", "Objects with one of these tags, and everything inside them, count as walls if they have a Collider."), s.wallTags[i]);
+                    if (GUILayout.Button("Remove", EditorStyles.miniButton, GUILayout.Width(60))) remove = i;
+                }
+            }
+
+            if (remove >= 0) ArrayUtility.RemoveAt(ref s.wallTags, remove);
+            if (s.wallTags.Length == 0) EditorGUILayout.HelpBox("Add at least one tag.", MessageType.Warning);
+            if (GUILayout.Button("Add Tag", EditorStyles.miniButton)) ArrayUtility.Add(ref s.wallTags, "Untagged");
+        }
+
         private static void DrawWallStatus(FogSimulationSettings s)
         {
             if (!FogWallBaker.TryGetArea(s, out Vector2 min, out Vector2 max))
@@ -590,11 +635,11 @@ namespace FogSimulation.Editor
             if (!FogWallBaker.CoversArea(s))
                 EditorGUILayout.HelpBox("A zone is outside the detected area. Detect the walls again.", MessageType.Warning);
             else if (s.wallCoverage <= 0f)
-                EditorGUILayout.HelpBox($"No walls found. Check that they have a Collider, that their layer is selected, that they are not tagged \"{s.paintTargetTag}\", and that they are taller than Ignore Below.", MessageType.Warning);
+                EditorGUILayout.HelpBox($"No walls found. Check that they have a Collider, that they match Walls Are, that they are not tagged \"{s.paintTargetTag}\", and that they are taller than Ignore Below.", MessageType.Warning);
             else if (s.wallCoverage > 0.6f)
                 EditorGUILayout.HelpBox($"{s.wallCoverage * 100f:F0}% of the area counts as wall. The floor is probably being detected: tag it \"{s.paintTargetTag}\" or raise Ignore Below.", MessageType.Warning);
             else
-                EditorGUILayout.HelpBox($"Walls ready: {s.wallCoverage * 100f:F1}% of a {s.wallWorldMax.x - s.wallWorldMin.x:F0} m area. Detect again after moving or adding fixed walls. Doors do not need it: see step 5.", MessageType.Info);
+                EditorGUILayout.HelpBox($"Walls ready: {s.wallCoverage * 100f:F1}% of a {s.wallWorldMax.x - s.wallWorldMin.x:F0} m area. Detect again after changing these options or moving fixed walls. Doors do not need it: see step 5.", MessageType.Info);
         }
 
         private static void DrawWallReaction(FogSimulationSettings s)

@@ -2,6 +2,30 @@ using System;
 
 namespace FogSimulation.Editor
 {
+    public enum FogSetupScenario
+    {
+        Paint,
+        Area,
+        Interior,
+        Player,
+        Everything
+    }
+
+    public enum FogSetupTask
+    {
+        Pipeline,
+        RenderGraph,
+        Renderer,
+        Tag,
+        Layer,
+        Controller,
+        Player,
+        Floor,
+        Paint,
+        Area,
+        Walls
+    }
+
     public static class FogSetupGuide
     {
         #region Types
@@ -9,6 +33,7 @@ namespace FogSimulation.Editor
         {
             public string Title;
             public string Summary;
+            public string BestFor;
             public string[] Steps;
         }
 
@@ -21,15 +46,70 @@ namespace FogSimulation.Editor
         }
         #endregion
 
+        #region Scenarios
+        public sealed class Scenario
+        {
+            public FogSetupScenario Id;
+            public string Title;
+            public string Description;
+            public FogSetupTask[] Tasks;
+        }
+
+        public static readonly Scenario[] Scenarios =
+        {
+            new Scenario
+            {
+                Id = FogSetupScenario.Paint,
+                Title = "Paint fog on the ground",
+                Description = "A swamp, a path or a valley. You only need to tag the floor and paint.",
+                Tasks = new[] { FogSetupTask.Tag, FogSetupTask.Floor, FogSetupTask.Paint }
+            },
+            new Scenario
+            {
+                Id = FogSetupScenario.Area,
+                Title = "Fog in one area",
+                Description = "A graveyard, a lake or a courtyard. You only need a Fog Zone.",
+                Tasks = new[] { FogSetupTask.Area }
+            },
+            new Scenario
+            {
+                Id = FogSetupScenario.Interior,
+                Title = "Rooms with walls and doors",
+                Description = "A dungeon, a castle or a cave. The fog hits the walls and goes through open doors.",
+                Tasks = new[] { FogSetupTask.Area, FogSetupTask.Controller, FogSetupTask.Player, FogSetupTask.Walls }
+            },
+            new Scenario
+            {
+                Id = FogSetupScenario.Player,
+                Title = "Fog the player moves",
+                Description = "The fog opens as the player walks, runs and lands. It covers the whole level unless you add an area.",
+                Tasks = new[] { FogSetupTask.Controller, FogSetupTask.Player }
+            },
+            new Scenario
+            {
+                Id = FogSetupScenario.Everything,
+                Title = "Everything",
+                Description = "Every step, to try all the features.",
+                Tasks = new[] { FogSetupTask.Tag, FogSetupTask.Layer, FogSetupTask.Controller, FogSetupTask.Player, FogSetupTask.Floor, FogSetupTask.Area, FogSetupTask.Walls }
+            }
+        };
+
+        public static bool Needs(FogSetupScenario scenario, FogSetupTask task)
+        {
+            if (task <= FogSetupTask.Renderer) return true;
+            foreach (Scenario item in Scenarios)
+                if (item.Id == scenario) return Array.IndexOf(item.Tasks, task) >= 0;
+            return false;
+        }
+        #endregion
+
         #region Links
         public static readonly Link[] Links =
         {
             new Link { Label = "Documentation", Description = "Every setting explained.", Url = "" },
-            new Link { Label = "Video tutorial", Description = "The setup from start to finish.", Url = "" },
-            new Link { Label = "Support", Description = "Ask a question or report a problem.", Url = "" }
+            new Link { Label = "Discord", Description = "Ask questions, share your scenes and report problems.", Url = "https://discord.gg/JsKrDKwghr" },
+            new Link { Label = "Email", Description = "emanuel.apaza.200325@gmail.com", Url = "mailto:emanuel.apaza.200325@gmail.com?subject=Fog%20Simulation" }
         };
-
-        public static bool HasLinks => Array.Exists(Links, link => link.IsReady);
         #endregion
 
         #region Topics
@@ -37,8 +117,21 @@ namespace FogSimulation.Editor
         {
             new Topic
             {
+                Title = "What do I really need?",
+                Summary = "Less than it seems. The Setup tab marks only what your kind of scene needs, and the rest is optional.",
+                Steps = new[]
+                {
+                    "Always: the fog in the renderer. It is one button and once per project.",
+                    "To place the fog: a Fog Zone or some paint. One of them is enough.",
+                    "For the player to move it: a Fog Controller and an object tagged Player.",
+                    "Walls, doors, light and Fog Colliders are extras. Add them only where the scene asks for them."
+                }
+            },
+            new Topic
+            {
                 Title = "Choose where the fog is",
                 Summary = "Use Fog Zones for clear areas, or paint the fog by hand.",
+                BestFor = "Every scene. Zones suit rooms, lakes and courtyards. Painting suits paths, swamps and uneven ground.",
                 Steps = new[]
                 {
                     "Open Window > Fog Simulation and go to Fog Zones.",
@@ -51,6 +144,7 @@ namespace FogSimulation.Editor
             {
                 Title = "Choose a look",
                 Summary = "Start from a preset and change what you need.",
+                BestFor = "Every scene.",
                 Steps = new[]
                 {
                     "In Presets, pick one and press Load.",
@@ -63,10 +157,13 @@ namespace FogSimulation.Editor
             {
                 Title = "Make the fog hit walls",
                 Summary = "The fog stops at walls, piles up and splashes against them.",
+                BestFor = "Dungeons, castles, caves and streets. Open fields do not need it.",
                 Steps = new[]
                 {
                     "Give your walls a Collider.",
-                    "In Walls & Collisions, turn on Collide with Walls and press Detect Walls.",
+                    "In Walls & Collisions, turn on Collide with Walls.",
+                    "In Walls Are, choose if your project marks walls by layer or by tag. If it does neither, keep On These Layers with every layer.",
+                    "Press Detect Walls.",
                     "Turn on Show in Scene View to see what was detected.",
                     "Put anything that should not stop the fog on the FogIgnore layer and detect again.",
                     "Set Full Splash Speed a little below your running speed, so walking gives a softer splash."
@@ -76,6 +173,7 @@ namespace FogSimulation.Editor
             {
                 Title = "Add doors and moving walls",
                 Summary = "Doors stop the fog when closed, push it as they move and let it through when open.",
+                BestFor = "Interiors where a door, a gate or a sliding wall opens during the game.",
                 Steps = new[]
                 {
                     "Select the part of the door that moves. It needs a Collider.",
@@ -87,6 +185,7 @@ namespace FogSimulation.Editor
             {
                 Title = "Add effects with Fog Collider",
                 Summary = "One component with several ways to act on the fog.",
+                BestFor = "Magic, vents, portals, machines and objects that cross the fog.",
                 Steps = new[]
                 {
                     "Add the Fog Collider component to any object and choose a Type.",
@@ -98,6 +197,7 @@ namespace FogSimulation.Editor
             {
                 Title = "Make the fog react to light",
                 Summary = "The fog gets thinner, or thicker, where there is more light.",
+                BestFor = "Torches, lanterns and windows. Outdoors at night it stands out more than in full sun.",
                 Steps = new[]
                 {
                     "In Light Reaction, turn on React to Light.",
@@ -109,6 +209,7 @@ namespace FogSimulation.Editor
             {
                 Title = "Use it from code",
                 Summary = "The effects most games need are one line away.",
+                BestFor = "Explosions, abilities and cutscenes.",
                 Steps = new[]
                 {
                     "FogController.TriggerSplat(position, 1f) opens a shockwave, such as an explosion.",
@@ -120,6 +221,7 @@ namespace FogSimulation.Editor
             {
                 Title = "Make it faster",
                 Summary = "Try these in order, from the least to the most visible.",
+                BestFor = "Large levels or modest PCs.",
                 Steps = new[]
                 {
                     "Turn on Half-Res Composite in Optimization.",
@@ -138,7 +240,7 @@ namespace FogSimulation.Editor
                     "No fog in the Scene view: turn on Simulate in Edit Mode.",
                     "Fog in the Editor but not in the build: the quality level of the build uses a renderer without fog.",
                     "The player does not move the fog: check that it is tagged Player and that it is inside the fog's height.",
-                    "The fog stops where there is no wall: turn on Show in Scene View, then use the FogIgnore layer or raise Ignore Below."
+                    "The fog stops where there is no wall: turn on Show in Scene View, then change Walls Are, use the FogIgnore layer or raise Ignore Below."
                 }
             }
         };

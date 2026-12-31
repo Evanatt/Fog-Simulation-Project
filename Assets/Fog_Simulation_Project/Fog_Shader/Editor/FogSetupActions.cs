@@ -97,11 +97,11 @@ namespace FogSimulation.Editor
         #region Pipeline
         public static FogSetupResult CheckPipeline()
         {
-            if (Pipeline != null) return new FogSetupResult(FogSetupState.Done, $"Using {Pipeline.name}.");
+            if (Pipeline != null) return new FogSetupResult(FogSetupState.Done, FogSetupText.T("Using {0}.", Pipeline.name));
             UniversalRenderPipelineAsset found = FindPipelineAsset();
             return found != null
-                ? new FogSetupResult(FogSetupState.Missing, "The project is not using URP. This changes how every scene is drawn.", $"Use {found.name}")
-                : new FogSetupResult(FogSetupState.Missing, "Create a URP Asset with Assets > Create > Rendering, then come back.");
+                ? new FogSetupResult(FogSetupState.Missing, FogSetupText.T("The project is not using URP. This changes how every scene is drawn."), FogSetupText.T("Use {0}", found.name))
+                : new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Create a URP Asset with Assets > Create > Rendering, then come back."));
         }
 
         public static void FixPipeline()
@@ -109,7 +109,7 @@ namespace FogSimulation.Editor
             UniversalRenderPipelineAsset found = FindPipelineAsset();
             if (found == null) return;
             bool accepted = EditorUtility.DisplayDialog("Fog Simulation",
-                $"The project will use \"{found.name}\" to draw every scene. Materials made for another pipeline can turn pink.", "Use It", "Cancel");
+                FogSetupText.T("The project will use \"{0}\" to draw every scene. Materials made for another pipeline can turn pink.", found.name), FogSetupText.T("Use It"), FogSetupText.T("Cancel"));
             if (!accepted) return;
             GraphicsSettings.defaultRenderPipeline = found;
             if (GraphicsSettings.currentRenderPipeline != found) QualitySettings.renderPipeline = found;
@@ -131,10 +131,10 @@ namespace FogSimulation.Editor
         public static FogSetupResult CheckRenderGraph()
         {
             RenderGraphSettings settings = GraphSettings;
-            if (settings == null) return new FogSetupResult(FogSetupState.Missing, "Needs URP first.");
+            if (settings == null) return new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Needs URP first."));
             return settings.enableRenderCompatibilityMode
-                ? new FogSetupResult(FogSetupState.Missing, "Compatibility Mode is on, so the fog cannot draw.", "Turn It Off")
-                : new FogSetupResult(FogSetupState.Done, "On.");
+                ? new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Compatibility Mode is on, so the fog cannot draw."), FogSetupText.T("Turn It Off"))
+                : new FogSetupResult(FogSetupState.Done, FogSetupText.T("On."));
         }
 
         public static void FixRenderGraph()
@@ -142,7 +142,7 @@ namespace FogSimulation.Editor
             RenderGraphSettings settings = GraphSettings;
             if (settings == null) return;
             bool accepted = EditorUtility.DisplayDialog("Fog Simulation",
-                "Compatibility Mode will be turned off for the whole project. Older custom render passes can stop working.", "Turn It Off", "Cancel");
+                FogSetupText.T("Compatibility Mode will be turned off for the whole project. Older custom render passes can stop working."), FogSetupText.T("Turn It Off"), FogSetupText.T("Cancel"));
             if (!accepted) return;
             settings.enableRenderCompatibilityMode = false;
             foreach (string guid in AssetDatabase.FindAssets("t:UniversalRenderPipelineGlobalSettings"))
@@ -155,7 +155,7 @@ namespace FogSimulation.Editor
 #else
         public static FogSetupResult CheckRenderGraph()
         {
-            return new FogSetupResult(FogSetupState.Done, "On.");
+            return new FogSetupResult(FogSetupState.Done, FogSetupText.T("On."));
         }
 
         public static void FixRenderGraph()
@@ -168,15 +168,15 @@ namespace FogSimulation.Editor
         public static FogSetupResult CheckFeature()
         {
             ScriptableRendererData renderer = RendererOf(Pipeline);
-            if (renderer == null) return new FogSetupResult(FogSetupState.Missing, "Needs URP first.");
+            if (renderer == null) return new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Needs URP first."));
             FogSimulationFeature feature = FindFeature(renderer);
-            if (feature == null) return new FogSetupResult(FogSetupState.Missing, $"{renderer.name} does not draw the fog yet.", "Add Fog");
-            if (!feature.isActive || !feature.settings.enabled) return new FogSetupResult(FogSetupState.Missing, $"The fog is turned off in {renderer.name}.", "Turn It On");
+            if (feature == null) return new FogSetupResult(FogSetupState.Missing, FogSetupText.T("{0} does not draw the fog yet.", renderer.name), FogSetupText.T("Add Fog"));
+            if (!feature.isActive || !feature.settings.enabled) return new FogSetupResult(FogSetupState.Missing, FogSetupText.T("The fog is turned off in {0}.", renderer.name), FogSetupText.T("Turn It On"));
 
             string without = QualityLevelsWithoutFog();
             return string.IsNullOrEmpty(without)
-                ? new FogSetupResult(FogSetupState.Done, $"Ready in {renderer.name}.")
-                : new FogSetupResult(FogSetupState.Done, $"Ready in {renderer.name}. These quality levels draw no fog: {without}.");
+                ? new FogSetupResult(FogSetupState.Done, FogSetupText.T("Ready in {0}.", renderer.name))
+                : new FogSetupResult(FogSetupState.Done, FogSetupText.T("Ready in {0}. These quality levels draw no fog: {1}.", renderer.name, without));
         }
 
         public static void FixFeature()
@@ -251,8 +251,8 @@ namespace FogSimulation.Editor
         public static FogSetupResult CheckTag()
         {
             return FogPaintTool.TagExists(GroundTag)
-                ? new FogSetupResult(FogSetupState.Done, $"\"{GroundTag}\" exists.")
-                : new FogSetupResult(FogSetupState.Missing, $"\"{GroundTag}\" marks the floor: you can paint fog on it and it never counts as a wall.", "Create Tag");
+                ? new FogSetupResult(FogSetupState.Done, FogSetupText.T("\"{0}\" exists.", GroundTag))
+                : new FogSetupResult(FogSetupState.Missing, FogSetupText.T("\"{0}\" marks the floor: you can paint fog on it and it never counts as a wall.", GroundTag), FogSetupText.T("Create Tag"));
         }
 
         public static void FixTag()
@@ -266,13 +266,13 @@ namespace FogSimulation.Editor
             if (layer < 0)
             {
                 return FreeLayer() >= 0
-                    ? new FogSetupResult(FogSetupState.Missing, $"Objects on \"{IgnoreLayer}\" never stop the fog, such as props or invisible triggers.", "Create Layer")
-                    : new FogSetupResult(FogSetupState.Suggested, $"All 32 layers are in use, so \"{IgnoreLayer}\" cannot be created. The fog works without it.");
+                    ? new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Objects on \"{0}\" never stop the fog, such as props or invisible triggers.", IgnoreLayer), FogSetupText.T("Create Layer"))
+                    : new FogSetupResult(FogSetupState.Suggested, FogSetupText.T("All 32 layers are in use, so \"{0}\" cannot be created. The fog works without it.", IgnoreLayer));
             }
             FogSimulationFeature feature = Feature;
             if (feature != null && (feature.settings.wallMask.value & (1 << layer)) != 0)
-                return new FogSetupResult(FogSetupState.Suggested, $"\"{IgnoreLayer}\" exists, but the wall detection still includes it.", "Leave It Out");
-            return new FogSetupResult(FogSetupState.Done, $"\"{IgnoreLayer}\" exists. Objects on it never stop the fog.");
+                return new FogSetupResult(FogSetupState.Suggested, FogSetupText.T("\"{0}\" exists, but the wall detection still includes it.", IgnoreLayer), FogSetupText.T("Leave It Out"));
+            return new FogSetupResult(FogSetupState.Done, FogSetupText.T("\"{0}\" exists. Objects on it never stop the fog.", IgnoreLayer));
         }
 
         public static void FixLayer()
@@ -310,8 +310,8 @@ namespace FogSimulation.Editor
         public static FogSetupResult CheckController()
         {
             return Object.FindFirstObjectByType<FogController>() != null
-                ? new FogSetupResult(FogSetupState.Done, "It is in the scene.")
-                : new FogSetupResult(FogSetupState.Missing, "One per scene. It tells the fog where the player is.", "Add");
+                ? new FogSetupResult(FogSetupState.Done, FogSetupText.T("It is in the scene."))
+                : new FogSetupResult(FogSetupState.Missing, FogSetupText.T("One per scene. It tells the fog where the player is."), FogSetupText.T("Add"));
         }
 
         public static void FixController()
@@ -328,14 +328,14 @@ namespace FogSimulation.Editor
             if (player != null)
             {
                 return player.GetComponentInChildren<Collider>() != null
-                    ? new FogSetupResult(FogSetupState.Done, $"{player.name} moves the fog.")
-                    : new FogSetupResult(FogSetupState.Suggested, $"{player.name} has no Collider, so landings and hits are less precise.");
+                    ? new FogSetupResult(FogSetupState.Done, FogSetupText.T("{0} moves the fog.", player.name))
+                    : new FogSetupResult(FogSetupState.Suggested, FogSetupText.T("{0} has no Collider, so landings and hits are less precise.", player.name));
             }
 
             GameObject candidate = PlayerCandidate();
             return candidate != null
-                ? new FogSetupResult(FogSetupState.Missing, "The fog follows the object tagged \"Player\".", $"Use {candidate.name}")
-                : new FogSetupResult(FogSetupState.Missing, "Select your character in the Hierarchy and a button will appear here.");
+                ? new FogSetupResult(FogSetupState.Missing, FogSetupText.T("The fog follows the object tagged \"Player\"."), FogSetupText.T("Use {0}", candidate.name))
+                : new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Select your character in the Hierarchy and a button will appear here."));
         }
 
         public static void FixPlayer()
@@ -374,11 +374,11 @@ namespace FogSimulation.Editor
         public static FogSetupResult CheckGround()
         {
             GameObject ground = FindTagged(GroundTag);
-            if (ground != null) return new FogSetupResult(FogSetupState.Done, $"{ground.name} is tagged \"{GroundTag}\".");
+            if (ground != null) return new FogSetupResult(FogSetupState.Done, FogSetupText.T("{0} is tagged \"{1}\".", ground.name, GroundTag));
             GameObject candidate = GroundCandidate();
             return candidate != null
-                ? new FogSetupResult(FogSetupState.Missing, "Tag the floor so you can paint on it.", $"Tag {candidate.name}")
-                : new FogSetupResult(FogSetupState.Missing, "Select the floor in the Hierarchy and a button will appear here.");
+                ? new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Tag the floor so you can paint on it."), FogSetupText.T("Tag {0}", candidate.name))
+                : new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Select the floor in the Hierarchy and a button will appear here."));
         }
 
         public static void FixGround()
@@ -398,17 +398,17 @@ namespace FogSimulation.Editor
         public static FogSetupResult CheckArea()
         {
             FogSimulationFeature feature = Feature;
-            if (feature == null) return new FogSetupResult(FogSetupState.Missing, "Needs the fog in the renderer first.");
+            if (feature == null) return new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Needs the fog in the renderer first."));
             FogSimulationSettings s = feature.settings;
             if (s.useZones && FogZone.Active.Count > 0)
-                return new FogSetupResult(FogSetupState.Done, FogZone.Active.Count == 1 ? "1 Fog Zone in the scene." : $"{FogZone.Active.Count} Fog Zones in the scene.");
+                return new FogSetupResult(FogSetupState.Done, FogZone.Active.Count == 1 ? FogSetupText.T("1 Fog Zone in the scene.") : FogSetupText.T("{0} Fog Zones in the scene.", FogZone.Active.Count));
             if (s.useZones)
-                return new FogSetupResult(FogSetupState.Missing, "Fog Zones are on, but the scene has none, so there is no fog.", "Add Fog Zone");
+                return new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Fog Zones are on, but the scene has none, so there is no fog."), FogSetupText.T("Add Fog Zone"));
             if (s.enablePaintMask && s.paintMaskAsset != null)
-                return new FogSetupResult(FogSetupState.Done, "Using the painted area.");
+                return new FogSetupResult(FogSetupState.Done, FogSetupText.T("Using the painted area."));
             return FogZone.Active.Count > 0
-                ? new FogSetupResult(FogSetupState.Missing, "The scene has Fog Zones, but they are turned off.", "Turn Them On")
-                : new FogSetupResult(FogSetupState.Suggested, "The fog covers everything. A Fog Zone keeps it in one place.", "Add Fog Zone");
+                ? new FogSetupResult(FogSetupState.Missing, FogSetupText.T("The scene has Fog Zones, but they are turned off."), FogSetupText.T("Turn Them On"))
+                : new FogSetupResult(FogSetupState.Suggested, FogSetupText.T("The fog covers everything. A Fog Zone keeps it in one place."), FogSetupText.T("Add Fog Zone"));
         }
 
         public static void FixArea()
@@ -454,13 +454,13 @@ namespace FogSimulation.Editor
         public static FogSetupResult CheckWalls()
         {
             FogSimulationFeature feature = Feature;
-            if (feature == null) return new FogSetupResult(FogSetupState.Suggested, "Needs the fog in the renderer first.");
+            if (feature == null) return new FogSetupResult(FogSetupState.Suggested, FogSetupText.T("Needs the fog in the renderer first."));
             FogSimulationSettings s = feature.settings;
             if (!s.enableWalls || s.wallMapAsset == null)
-                return new FogSetupResult(FogSetupState.Suggested, "Optional. The fog stops at walls and splashes against them.", FogWallBaker.TryGetArea(s, out _, out _) ? "Detect Walls" : null);
+                return new FogSetupResult(FogSetupState.Suggested, FogSetupText.T("The fog stops at walls and splashes against them."), FogWallBaker.TryGetArea(s, out _, out _) ? FogSetupText.T("Detect Walls") : null);
             return FogWallBaker.CoversArea(s)
-                ? new FogSetupResult(FogSetupState.Done, "Walls detected.")
-                : new FogSetupResult(FogSetupState.Suggested, "A Fog Zone is outside the detected area.", "Detect Again");
+                ? new FogSetupResult(FogSetupState.Done, FogSetupText.T("Walls detected."))
+                : new FogSetupResult(FogSetupState.Suggested, FogSetupText.T("A Fog Zone is outside the detected area."), FogSetupText.T("Detect Again"));
         }
 
         public static void FixWalls()
@@ -474,20 +474,63 @@ namespace FogSimulation.Editor
         }
         #endregion
 
+        #region Paint
+        public static FogSetupResult CheckPaint()
+        {
+            FogSimulationFeature feature = Feature;
+            if (feature == null) return new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Needs the fog in the renderer first."));
+            FogSimulationSettings s = feature.settings;
+            if (s.enablePaintMask && HasPaint(s.paintMaskAsset)) return new FogSetupResult(FogSetupState.Done, FogSetupText.T("There is painted fog."));
+            return FindTagged(GroundTag) != null
+                ? new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Turn on the brush and draw on the floor in the Scene view."), FogSetupText.T("Start Painting"))
+                : new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Tag the floor first, so the brush has something to paint on."));
+        }
+
+        public static void FixPaint()
+        {
+            FogSimulationFeature feature = Feature;
+            if (feature == null) return;
+            FogSimulationSettings s = feature.settings;
+            Undo.RecordObject(feature, "Start Painting Fog");
+            if (s.paintMaskAsset == null)
+                s.paintMaskAsset = FogPaintTool.CreatePaintMaskAsset(s, s.paintResolution, "FogPaintMask", 0f);
+            s.enablePaintMask = true;
+            if (s.useZones && FogZone.Active.Count == 0) s.useZones = false;
+            EditorUtility.SetDirty(feature);
+            FogSimulationEditorWindow.OpenPaint();
+            FogPaintTool.Mode = FogPaintMode.Add;
+            FogPaintTool.SetEnabled(true, feature);
+        }
+
+        private static bool HasPaint(Texture2D mask)
+        {
+            if (mask == null || !mask.isReadable || mask.format != TextureFormat.RGBA32) return mask != null;
+            const int step = 97;
+            var pixels = mask.GetPixelData<Color32>(0);
+            for (int i = 0; i < pixels.Length; i += step)
+                if (pixels[i].r > 8) return true;
+            return false;
+        }
+        #endregion
+
         #region AllAtOnce
-        public static void SetUpEverything()
+        public static void SetUp(FogSetupScenario scenario)
         {
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName("Fog Simulation Setup");
             int group = Undo.GetCurrentGroup();
             FixIfMissing(CheckFeature, FixFeature);
-            FixIfMissing(CheckTag, FixTag);
-            FixIfMissing(CheckLayer, FixLayer);
-            FixIfMissing(CheckController, FixController);
-            var character = Object.FindFirstObjectByType<CharacterController>();
-            if (character != null) TagPlayer(character.gameObject);
-            if (Object.FindFirstObjectByType<Terrain>() != null) FixIfMissing(CheckGround, FixGround);
-            if (CheckArea().Button != null) FixArea();
+            if (FogSetupGuide.Needs(scenario, FogSetupTask.Tag)) FixIfMissing(CheckTag, FixTag);
+            if (FogSetupGuide.Needs(scenario, FogSetupTask.Layer)) FixIfMissing(CheckLayer, FixLayer);
+            if (FogSetupGuide.Needs(scenario, FogSetupTask.Controller)) FixIfMissing(CheckController, FixController);
+            if (FogSetupGuide.Needs(scenario, FogSetupTask.Player))
+            {
+                var character = Object.FindFirstObjectByType<CharacterController>();
+                if (character != null) TagPlayer(character.gameObject);
+            }
+            if (FogSetupGuide.Needs(scenario, FogSetupTask.Floor) && Object.FindFirstObjectByType<Terrain>() != null) FixIfMissing(CheckGround, FixGround);
+            if (FogSetupGuide.Needs(scenario, FogSetupTask.Area) && CheckArea().Button != null) FixArea();
+            if (FogSetupGuide.Needs(scenario, FogSetupTask.Paint)) FixIfMissing(CheckPaint, FixPaint);
             Undo.CollapseUndoOperations(group);
         }
 

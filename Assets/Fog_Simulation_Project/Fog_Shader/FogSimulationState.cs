@@ -557,7 +557,7 @@ namespace FogSimulation
                 float top = Mathf.Clamp(center.y + half.y - floor, 0f, FogSimulationSettings.WallMapHeight);
                 _movingWallPos[count] = new Vector4(center.x, center.z, axis.x, axis.y);
                 _movingWallSize[count] = new Vector4(Mathf.Max(half.x, thinnest), Mathf.Max(half.z, thinnest), top, 0f);
-                _movingWallMotion[count] = col.WallMotion;
+                _movingWallMotion[count] = col.WallMotion * col.strength;
                 count++;
             }
 

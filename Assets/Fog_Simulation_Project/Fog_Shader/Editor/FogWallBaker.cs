@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
@@ -30,6 +31,8 @@ namespace FogSimulation.Editor
         private static Vector2 _min;
         private static Collider _touched;
         private static Terrain[] _terrains;
+        private static int _queryMask;
+        private static readonly Dictionary<Collider, bool> s_IsWall = new Dictionary<Collider, bool>();
         #endregion
 
         #region Api
@@ -93,6 +96,8 @@ namespace FogSimulation.Editor
             _res = ResolutionFor(_settings, size);
             _texel = size / _res;
             _terrains = Terrain.activeTerrains;
+            _queryMask = QueryMask(_settings);
+            s_IsWall.Clear();
             LoadRelief();
             Physics.SyncTransforms();
 
@@ -114,6 +119,7 @@ namespace FogSimulation.Editor
                 _settings = null;
                 _terrains = null;
                 _touched = null;
+                s_IsWall.Clear();
             }
 
             if (!finished) return false;
@@ -240,7 +246,7 @@ namespace FogSimulation.Editor
 
         private static bool Touches(Vector3 center, Vector3 half)
         {
-            int count = Physics.OverlapBoxNonAlloc(center, half, s_Hits, Quaternion.identity, _settings.wallMask, QueryTriggerInteraction.Ignore);
+            int count = Physics.OverlapBoxNonAlloc(center, half, s_Hits, Quaternion.identity, _queryMask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
             {
                 if (!IsWall(s_Hits[i])) continue;
@@ -254,7 +260,7 @@ namespace FogSimulation.Editor
         {
             const float limit = FogSimulationSettings.WallMapHeight;
             var origin = new Vector3(probe.x, ground + limit, probe.z);
-            int count = Physics.RaycastNonAlloc(origin, Vector3.down, s_RayHits, limit, _settings.wallMask, QueryTriggerInteraction.Ignore);
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, s_RayHits, limit, _queryMask, QueryTriggerInteraction.Ignore);
             float top = float.MinValue;
             for (int i = 0; i < count; i++)
             {
@@ -271,7 +277,7 @@ namespace FogSimulation.Editor
             for (int i = 0; i < _terrains.Length; i++)
             {
                 Terrain terrain = _terrains[i];
-                if (terrain.terrainData == null || (_settings.wallMask.value & (1 << terrain.gameObject.layer)) == 0) continue;
+                if (terrain.terrainData == null || !PassesFilter(terrain.gameObject)) continue;
                 Vector3 position = terrain.GetPosition();
                 Vector3 size = terrain.terrainData.size;
                 if (probe.x < position.x || probe.z < position.z || probe.x > position.x + size.x || probe.z > position.z + size.z) continue;
@@ -295,8 +301,39 @@ namespace FogSimulation.Editor
             return baseY + top;
         }
 
+        private static int QueryMask(FogSimulationSettings s)
+        {
+            if (s.wallFilter == FogWallFilter.Layers) return s.wallMask;
+            int ignored = LayerMask.NameToLayer(FogSetupActions.IgnoreLayer);
+            return ignored >= 0 ? ~(1 << ignored) : ~0;
+        }
+
+        private static bool PassesFilter(GameObject go)
+        {
+            int layer = 1 << go.layer;
+            if ((_queryMask & layer) == 0) return false;
+            if (_settings.wallFilter == FogWallFilter.Layers) return true;
+            if (_settings.wallFilter == FogWallFilter.LayersOrTags && (_settings.wallMask.value & layer) != 0) return true;
+            if (_settings.wallTags == null) return false;
+            for (int i = 0; i < _settings.wallTags.Length; i++)
+            {
+                string tag = _settings.wallTags[i];
+                if (!string.IsNullOrEmpty(tag) && FogPaintTool.MatchesTagInHierarchy(go, tag)) return true;
+            }
+            return false;
+        }
+
         private static bool IsWall(Collider col)
         {
+            if (s_IsWall.TryGetValue(col, out bool known)) return known;
+            bool wall = CheckWall(col);
+            s_IsWall[col] = wall;
+            return wall;
+        }
+
+        private static bool CheckWall(Collider col)
+        {
+            if (!PassesFilter(col.gameObject)) return false;
             if (col is TerrainCollider || col is CharacterController || col.CompareTag("Player")) return false;
             Rigidbody body = col.attachedRigidbody;
             if (body != null && !body.isKinematic) return false;

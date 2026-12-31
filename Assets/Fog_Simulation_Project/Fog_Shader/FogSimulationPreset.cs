@@ -28,7 +28,9 @@ namespace FogSimulation
             float reliefMaxY = target.reliefMaxY;
 
             bool enableWalls = target.enableWalls;
+            FogWallFilter wallFilter = target.wallFilter;
             LayerMask wallMask = target.wallMask;
+            string[] wallTags = target.wallTags != null ? (string[])target.wallTags.Clone() : new string[0];
             float wallMinHeight = target.wallMinHeight;
             float wallDetail = target.wallDetail;
             float wallImpactSpeed = target.wallImpactSpeed;
@@ -40,7 +42,9 @@ namespace FogSimulation
             CopySettings(settings, target);
 
             target.enableWalls = enableWalls;
+            target.wallFilter = wallFilter;
             target.wallMask = wallMask;
+            target.wallTags = wallTags;
             target.wallMinHeight = wallMinHeight;
             target.wallDetail = wallDetail;
             target.wallImpactSpeed = wallImpactSpeed;

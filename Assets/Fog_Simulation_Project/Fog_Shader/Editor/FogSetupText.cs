@@ -1,0 +1,213 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace FogSimulation.Editor
+{
+    public static class FogSetupText
+    {
+        #region Language
+        private const string LanguageKey = "FogSimulation.Language";
+        private static bool? s_Spanish;
+
+        public static bool Spanish
+        {
+            get
+            {
+                s_Spanish ??= EditorPrefs.HasKey(LanguageKey)
+                    ? EditorPrefs.GetString(LanguageKey) == "es"
+                    : Application.systemLanguage == SystemLanguage.Spanish;
+                return s_Spanish.Value;
+            }
+            set
+            {
+                s_Spanish = value;
+                EditorPrefs.SetString(LanguageKey, value ? "es" : "en");
+            }
+        }
+
+        public static string T(string text) => Spanish && ToSpanish.TryGetValue(text, out string found) ? found : text;
+
+        public static string T(string text, params object[] args) => string.Format(T(text), args);
+        #endregion
+
+        #region Spanish
+        private static readonly Dictionary<string, string> ToSpanish = new Dictionary<string, string>
+        {
+            { "1 Fog Zone in the scene.", "Hay 1 Fog Zone en la escena." },
+            { "1 step left", "Falta 1 paso" },
+            { "A Fog Zone is outside the detected area.", "Hay una Fog Zone fuera del área detectada." },
+            { "A dungeon, a castle or a cave. The fog hits the walls and goes through open doors.", "Una mazmorra, un castillo o una cueva. La niebla choca con las paredes y pasa por las puertas abiertas." },
+            { "A graveyard, a lake or a courtyard. You only need a Fog Zone.", "Un cementerio, un lago o un patio. Solo necesitas una Fog Zone." },
+            { "A swamp, a path or a valley. You only need to tag the floor and paint.", "Un pantano, un camino o un valle. Solo necesitas ponerle el tag al suelo y pintar." },
+            { "Add", "Agregar" },
+            { "Add Fog", "Agregar niebla" },
+            { "Add Fog Zone", "Agregar Fog Zone" },
+            { "Add doors and moving walls", "Agregar puertas y paredes móviles" },
+            { "Add effects with Fog Collider", "Agregar efectos con Fog Collider" },
+            { "Add the Fog Collider component to any object and choose a Type.", "Agrega el componente Fog Collider a cualquier objeto y elige un Type." },
+            { "All 32 layers are in use, so \"{0}\" cannot be created. The fog works without it.", "Las 32 layers están en uso, así que no se puede crear \"{0}\". La niebla funciona sin ella." },
+            { "Always: the fog in the renderer. It is one button and once per project.", "Siempre: la niebla en el renderer. Es un botón y se hace una vez por proyecto." },
+            { "Ask questions, share your scenes and report problems.", "Haz preguntas, comparte tus escenas y avisa si algo falla." },
+            { "Best for: {0}", "Ideal para: {0}" },
+            { "Cancel", "Cancelar" },
+            { "Change how much the fog moves in Simulation and Wind.", "Cambia cuánto se mueve la niebla en Simulation y Wind." },
+            { "Change the color, density and contrast in Fog Appearance.", "Cambia el color, la densidad y el contraste en Fog Appearance." },
+            { "Choose Thin or Thicken and set the Strength.", "Elige Thin (más fina) o Thicken (más densa) y ajusta Strength." },
+            { "Choose a look", "Elegir el aspecto" },
+            { "Choose the closest one and only its steps count as needed. You can change it at any time.", "Elige la opción más parecida y solo sus pasos contarán como necesarios. Puedes cambiarla cuando quieras." },
+            { "Choose where the fog is", "Elegir dónde está la niebla" },
+            { "Compatibility Mode is on, so the fog cannot draw.", "Compatibility Mode está activado, así que la niebla no se puede dibujar." },
+            { "Compatibility Mode will be turned off for the whole project. Older custom render passes can stop working.", "Compatibility Mode se desactivará en todo el proyecto. Los render passes propios más antiguos pueden dejar de funcionar." },
+            { "Contact and links", "Contacto y enlaces" },
+            { "Create Layer", "Crear layer" },
+            { "Create Tag", "Crear tag" },
+            { "Create a URP Asset with Assets > Create > Rendering, then come back.", "Crea un URP Asset desde Assets > Create > Rendering y vuelve aquí." },
+            { "Demo scene", "Escena de demostración" },
+            { "Detect Again", "Detectar de nuevo" },
+            { "Detect Walls", "Detectar paredes" },
+            { "Documentation", "Documentación" },
+            { "Does every needed step that has nothing for you to choose. You can undo the scene changes.", "Hace los pasos necesarios en los que no tienes que elegir nada. Los cambios de la escena se pueden deshacer." },
+            { "Doors stop the fog when closed, push it as they move and let it through when open.", "Las puertas cerradas frenan la niebla, al moverse la empujan y abiertas la dejan pasar." },
+            { "Dungeons, castles, caves and streets. Open fields do not need it.", "Mazmorras, castillos, cuevas y calles. Un campo abierto no lo necesita." },
+            { "Email", "Correo" },
+            { "Every scene.", "Todas las escenas." },
+            { "Every scene. Zones suit rooms, lakes and courtyards. Painting suits paths, swamps and uneven ground.", "Todas las escenas. Las zonas sirven para salas, lagos y patios. Pintar sirve para caminos, pantanos y terreno irregular." },
+            { "Every setting explained.", "Todas las opciones explicadas." },
+            { "Every step, to try all the features.", "Todos los pasos, para probar todas las funciones." },
+            { "Everything", "Todo" },
+            { "Explosions, abilities and cutscenes.", "Explosiones, habilidades y cinemáticas." },
+            { "Floor", "Suelo" },
+            { "Fog Zone", "Fog Zone" },
+            { "Fog Zones are on, but the scene has none, so there is no fog.", "Las Fog Zones están activadas, pero la escena no tiene ninguna, así que no hay niebla." },
+            { "Fog in one area", "Niebla en un área" },
+            { "Fog in the Editor but not in the build: the quality level of the build uses a renderer without fog.", "Hay niebla en el Editor pero no en la build: el nivel de calidad de la build usa un renderer sin niebla." },
+            { "Fog in the renderer", "Niebla en el renderer" },
+            { "Fog settings", "Opciones de la niebla" },
+            { "Fog the player moves", "Niebla que el jugador mueve" },
+            { "FogController.SetEnabled(false) turns the fog off.", "FogController.SetEnabled(false) apaga la niebla." },
+            { "FogController.TriggerSplat(position, 1f) opens a shockwave, such as an explosion.", "FogController.TriggerSplat(position, 1f) abre una onda, como la de una explosión." },
+            { "For the player to move it: a Fog Controller and an object tagged Player.", "Para que el jugador la mueva: un Fog Controller y un objeto con el tag Player." },
+            { "Get the fog working in this project and scene.", "Pon la niebla a funcionar en este proyecto y esta escena." },
+            { "Give your walls a Collider.", "Ponles un Collider a las paredes." },
+            { "Ground tag", "Tag del suelo" },
+            { "Guide", "Guía" },
+            { "Help", "Ayuda" },
+            { "If something is wrong", "Si algo no funciona" },
+            { "In Light Reaction, turn on React to Light.", "En Light Reaction, activa React to Light." },
+            { "In Presets, pick one and press Load.", "En Presets, elige uno y pulsa Load." },
+            { "In Walls & Collisions, step 5, press Make Selected Object a Moving Wall.", "En Walls & Collisions, paso 5, pulsa Make Selected Object a Moving Wall." },
+            { "In Walls & Collisions, turn on Collide with Walls.", "En Walls & Collisions, activa Collide with Walls." },
+            { "In Walls Are, choose if your project marks walls by layer or by tag. If it does neither, keep On These Layers with every layer.", "En Walls Are, elige si tu proyecto marca las paredes por layer o por tag. Si no usa ninguno, deja On These Layers con todas las layers." },
+            { "In this project", "En este proyecto" },
+            { "Interiors where a door, a gate or a sliding wall opens during the game.", "Interiores donde una puerta, una reja o una pared corrediza se abre durante el juego." },
+            { "It is in the scene.", "Está en la escena." },
+            { "Large levels or modest PCs.", "Niveles grandes o PC modestas." },
+            { "Layer for objects the fog ignores", "Layer para objetos que la niebla ignora" },
+            { "Leave It Out", "Excluirla" },
+            { "Less than it seems. The Setup tab marks only what your kind of scene needs, and the rest is optional.", "Menos de lo que parece. La pestaña Preparación marca solo lo que necesita tu tipo de escena, y el resto es opcional." },
+            { "Let it set up what it can, or go step by step below.", "Deja que prepare lo que pueda, o ve paso a paso más abajo." },
+            { "Lower Samples in Height Fog to 4.", "Baja Samples a 4 en Height Fog." },
+            { "Lower Simulation Rate to 30.", "Baja Simulation Rate a 30." },
+            { "Lower Texels per Meter, or make Area Size smaller, in World Coverage.", "En World Coverage, baja Texels per Meter o achica Area Size." },
+            { "Magic, vents, portals, machines and objects that cross the fog.", "Magia, respiraderos, portales, máquinas y objetos que atraviesan la niebla." },
+            { "Make it faster", "Mejorar el rendimiento" },
+            { "Make the fog hit walls", "Hacer que la niebla choque con las paredes" },
+            { "Make the fog react to light", "Hacer que la niebla reaccione a la luz" },
+            { "Move it with an animation, a script or physics. Turning the object off opens the way too.", "Muévela con una animación, un script o física. Desactivar el objeto también abre el paso." },
+            { "Needed", "Necesario" },
+            { "Needs URP first.", "Primero necesita URP." },
+            { "Needs the fog in the renderer first.", "Primero necesita la niebla en el renderer." },
+            { "No fog at all: the Setup tab shows what is missing.", "No hay niebla: la pestaña Preparación muestra lo que falta." },
+            { "No fog in the Scene view: turn on Simulate in Edit Mode.", "No hay niebla en la vista Scene: activa Simulate in Edit Mode." },
+            { "Objects on \"{0}\" never stop the fog, such as props or invisible triggers.", "Los objetos en \"{0}\" nunca frenan la niebla, como adornos o triggers invisibles." },
+            { "On.", "Activado." },
+            { "One component with several ways to act on the fog.", "Un componente con varias formas de actuar sobre la niebla." },
+            { "One per scene. It tells the fog where the player is.", "Uno por escena. Le indica a la niebla dónde está el jugador." },
+            { "Open", "Abrir" },
+            { "Open Fog Settings", "Abrir opciones de la niebla" },
+            { "Open Window > Fog Simulation and go to Fog Zones.", "Abre Window > Fog Simulation y ve a Fog Zones." },
+            { "Open when the project starts", "Abrir al iniciar el proyecto" },
+            { "Optional", "Opcional" },
+            { "Paint fog on the ground", "Pintar niebla en el suelo" },
+            { "Painted fog", "Niebla pintada" },
+            { "Pick a shape and press Add Fog Zone. Move it like any other object.", "Elige una forma y pulsa Add Fog Zone. Muévela como cualquier otro objeto." },
+            { "Player", "Jugador" },
+            { "Presets, zones, walls, light and every other option.", "Presets, zonas, paredes, luz y todas las demás opciones." },
+            { "Press Detect Walls.", "Pulsa Detect Walls." },
+            { "Press Play to see it. Pick a look in Fog Settings, or read the Guide to see what else you can do.", "Pulsa Play para verla. Elige un aspecto en las opciones de la niebla, o lee la Guía para ver qué más puedes hacer." },
+            { "Press Save New to keep your own look.", "Pulsa Save New para guardar tu propio aspecto." },
+            { "Put anything that should not stop the fog on the FogIgnore layer and detect again.", "Pon en la layer FogIgnore lo que no deba frenar la niebla y detecta de nuevo." },
+            { "Ready in {0}.", "Lista en {0}." },
+            { "Ready in {0}. These quality levels draw no fog: {1}.", "Lista en {0}. Estos niveles de calidad no dibujan niebla: {1}." },
+            { "Rooms with walls and doors", "Salas con paredes y puertas" },
+            { "See the fog, the walls and the player working together.", "Mira la niebla, las paredes y el jugador funcionando juntos." },
+            { "Select the floor in the Hierarchy and a button will appear here.", "Selecciona el suelo en la Hierarchy y aquí aparecerá un botón." },
+            { "Select the part of the door that moves. It needs a Collider.", "Selecciona la parte de la puerta que se mueve. Necesita un Collider." },
+            { "Select your character in the Hierarchy and a button will appear here.", "Selecciona tu personaje en la Hierarchy y aquí aparecerá un botón." },
+            { "Set Full Splash Speed a little below your running speed, so walking gives a softer splash.", "Pon Full Splash Speed un poco por debajo de tu velocidad al correr, así al caminar el choque es más suave." },
+            { "Set It Up for Me", "Preparar por mí" },
+            { "Set Player Override on the FogController to follow an object that is not tagged Player.", "Usa Player Override en el FogController para seguir a un objeto que no tiene el tag Player." },
+            { "Set its height and density in the Inspector.", "Ajusta su altura y densidad en el Inspector." },
+            { "Setup", "Preparación" },
+            { "Splat and Solid react to moving objects.", "Splat y Solid reaccionan a los objetos que se mueven." },
+            { "Start Painting", "Empezar a pintar" },
+            { "Start from a preset and change what you need.", "Parte de un preset y cambia lo que necesites." },
+            { "Tag the floor first, so the brush has something to paint on.", "Primero ponle el tag al suelo, para que el pincel tenga dónde pintar." },
+            { "Tag the floor so you can paint on it.", "Ponle el tag al suelo para poder pintar sobre él." },
+            { "Tag {0}", "Usar {0}" },
+            { "The effects most games need are one line away.", "Los efectos más comunes se activan con una línea." },
+            { "The fog covers everything. A Fog Zone keeps it in one place.", "La niebla cubre todo. Una Fog Zone la mantiene en un lugar." },
+            { "The fog follows the object tagged \"Player\".", "La niebla sigue al objeto con el tag \"Player\"." },
+            { "The fog gets thinner, or thicker, where there is more light.", "La niebla se afina, o se espesa, donde hay más luz." },
+            { "The fog is ready", "La niebla está lista" },
+            { "The fog is turned off in {0}.", "La niebla está apagada en {0}." },
+            { "The fog opens as the player walks, runs and lands. It covers the whole level unless you add an area.", "La niebla se abre cuando el jugador camina, corre y cae. Cubre todo el nivel, salvo que agregues un área." },
+            { "The fog stops at walls and splashes against them.", "La niebla se frena en las paredes y salpica contra ellas." },
+            { "The fog stops at walls, piles up and splashes against them.", "La niebla se frena en las paredes, se acumula y salpica contra ellas." },
+            { "The fog stops where there is no wall: turn on Show in Scene View, then change Walls Are, use the FogIgnore layer or raise Ignore Below.", "La niebla se frena donde no hay pared: activa Show in Scene View y luego cambia Walls Are, usa la layer FogIgnore o sube Ignore Below." },
+            { "The fog works without these. Add them if you want what they do.", "La niebla funciona sin esto. Agrégalo si quieres lo que hace." },
+            { "The most common problems and what to check.", "Los problemas más comunes y qué revisar." },
+            { "The player does not move the fog: check that it is tagged Player and that it is inside the fog's height.", "El jugador no mueve la niebla: revisa que tenga el tag Player y que esté dentro de la altura de la niebla." },
+            { "The project is not using URP. This changes how every scene is drawn.", "El proyecto no usa URP. Esto cambia cómo se dibujan todas las escenas." },
+            { "The project will use \"{0}\" to draw every scene. Materials made for another pipeline can turn pink.", "El proyecto usará \"{0}\" para dibujar todas las escenas. Los materiales de otro pipeline pueden verse rosas." },
+            { "The scene has Fog Zones, but they are turned off.", "La escena tiene Fog Zones, pero están desactivadas." },
+            { "There is painted fog.", "Hay niebla pintada." },
+            { "To paint, press Enable Paint Mode and draw on objects with the ground tag in the Scene view.", "Para pintar, pulsa Enable Paint Mode y dibuja en la vista Scene sobre objetos con el tag ground." },
+            { "To place the fog: a Fog Zone or some paint. One of them is enough.", "Para ubicar la niebla: una Fog Zone o un poco de pintura. Con una de las dos alcanza." },
+            { "Torches, lanterns and windows. Outdoors at night it stands out more than in full sun.", "Antorchas, faroles y ventanas. En exteriores se nota más de noche que a pleno sol." },
+            { "Try these in order, from the least to the most visible.", "Prueba en este orden, del cambio que menos se nota al que más." },
+            { "Turn It Off", "Desactivar" },
+            { "Turn It On", "Activar" },
+            { "Turn Them On", "Activarlas" },
+            { "Turn on Half-Res Composite in Optimization.", "Activa Half-Res Composite en Optimization." },
+            { "Turn on Show in Scene View to see what was detected.", "Activa Show in Scene View para ver qué se detectó." },
+            { "Turn on the brush and draw on the floor in the Scene view.", "Activa el pincel y dibuja sobre el suelo en la vista Scene." },
+            { "Use Fog Zones for clear areas, or paint the fog by hand.", "Usa Fog Zones para áreas definidas, o pinta la niebla a mano." },
+            { "Use It", "Usarlo" },
+            { "Use a light with a cookie to cut shapes in the fog.", "Usa una luz con cookie para recortar formas en la niebla." },
+            { "Use it from code", "Usarla desde código" },
+            { "Use {0}", "Usar {0}" },
+            { "Using the painted area.", "Usa el área pintada." },
+            { "Using {0}.", "Usa {0}." },
+            { "Vortex spins the fog. Emitter creates it. Attractor pulls it in or pushes it away. Jet blows it in one direction.", "Vortex hace girar la niebla. Emitter la crea. Attractor la atrae o la aleja. Jet la sopla en una dirección." },
+            { "Walls", "Paredes" },
+            { "Walls detected.", "Paredes detectadas." },
+            { "Walls, doors, light and Fog Colliders are extras. Add them only where the scene asks for them.", "Las paredes, las puertas, la luz y los Fog Colliders son extras. Agrégalos solo donde la escena los pida." },
+            { "What do I really need?", "¿Qué necesito de verdad?" },
+            { "What do you want to make?", "¿Qué quieres hacer?" },
+            { "What this kind of scene uses.", "Lo que usa este tipo de escena." },
+            { "\"{0}\" exists, but the wall detection still includes it.", "\"{0}\" existe, pero la detección de paredes todavía la incluye." },
+            { "\"{0}\" exists.", "\"{0}\" existe." },
+            { "\"{0}\" exists. Objects on it never stop the fog.", "\"{0}\" existe. Los objetos en ella nunca frenan la niebla." },
+            { "\"{0}\" marks the floor: you can paint fog on it and it never counts as a wall.", "\"{0}\" marca el suelo: puedes pintar niebla sobre él y nunca cuenta como pared." },
+            { "{0} Fog Zones in the scene.", "Hay {0} Fog Zones en la escena." },
+            { "{0} does not draw the fog yet.", "{0} todavía no dibuja la niebla." },
+            { "{0} has no Collider, so landings and hits are less precise.", "{0} no tiene Collider, así que las caídas y los choques son menos precisos." },
+            { "{0} is tagged \"{1}\".", "{0} tiene el tag \"{1}\"." },
+            { "{0} moves the fog.", "{0} mueve la niebla." },
+            { "{0} steps left", "Faltan {0} pasos" }
+        };
+        #endregion
+    }
+}

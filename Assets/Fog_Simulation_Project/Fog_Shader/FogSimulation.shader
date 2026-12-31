@@ -23,6 +23,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
             #include "FogForces.hlsl"
+            #include "FogWalls.hlsl"
 
             TEXTURE2D(_WallClimbTex);
             SAMPLER(sampler_WallClimbTex);
@@ -165,6 +166,7 @@ Shader "FogSimulation/FlatFogNS"
 
                 rim *= exp(-3.0 * dt);
                 float2 forced = FogApplyForceDensity(float2(density, rim), uv, worldRange, dt);
+                if (_WallDecode.w > 0.5) forced = FogSweepWalls(forced, uv, field, worldRange, dt);
                 density = forced.x;
                 rim = forced.y;
 
@@ -1098,6 +1100,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
             #include "FogForces.hlsl"
+            #include "FogWalls.hlsl"
 
             TEXTURE2D(_VelocityBuffer);
             SAMPLER(sampler_VelocityBuffer);
@@ -1200,7 +1203,9 @@ Shader "FogSimulation/FlatFogNS"
 
                 float idle = 1.0 - smoothstep(0.02, 0.35, _PlayerSpeed);
                 density = lerp(density, 1.0, saturate(_RecoveryRate * _UpperRecoveryMul * (1.0 + idle * 3.0) * dt)) + 0.0005;
-                density = FogApplyForceDensity(float2(density, 0.0), uv, max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001)), dt).x;
+                float2 worldRange = max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001));
+                density = FogApplyForceDensity(float2(density, 0.0), uv, worldRange, dt).x;
+                if (_WallDecode.w > 0.5) density = FogSweepWalls(float2(density, 0.0), uv, field, worldRange, dt).x;
                 density = lerp(density, 1.0, StaticObstacle(uv));
                 return saturate(density);
             }

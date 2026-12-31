@@ -108,6 +108,8 @@ namespace FogSimulation.Editor
             if (missing)
                 EditorGUILayout.HelpBox("Add a Collider that is not a trigger: its size is the size of the wall.", MessageType.Warning);
 
+            Field("strength", s_Strength);
+
             FogSimulationFeature feature = FogSimulationFeature.Instance;
             if (feature != null && !feature.settings.enableWalls)
                 EditorGUILayout.HelpBox("Collide with Walls is off, so this wall does nothing. Turn it on in Window > Fog Simulation > Walls & Collisions.", MessageType.Warning);

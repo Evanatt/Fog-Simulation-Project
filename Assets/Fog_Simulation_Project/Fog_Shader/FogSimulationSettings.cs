@@ -9,6 +9,13 @@ namespace FogSimulation
         Bell = 1
     }
 
+    public enum FogWallFilter
+    {
+        Layers = 0,
+        Tags = 1,
+        LayersOrTags = 2
+    }
+
     public enum FogLightMode
     {
         Thin = 0,
@@ -179,7 +186,9 @@ namespace FogSimulation
         #region Walls
         [Header("Walls")]
         public bool enableWalls = false;
+        public FogWallFilter wallFilter = FogWallFilter.Layers;
         public LayerMask wallMask = ~0;
+        public string[] wallTags = new string[0];
 
         [Range(0.1f, 3f)]
         public float wallMinHeight = 0.5f;
