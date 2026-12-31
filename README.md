@@ -186,4 +186,3 @@ FogController.SetEnabled(false);
 - **For video Teaser: Third Person Controller:** [Third Person Controller - Fly Mode](https://assetstore.unity.com/packages/templates/systems/3rd-person-controller-fly-mode-28647) by Vinicius Marques
 - **Terrain textures:** Evanatt (created in Substance Designer and Blender)
 - **Noise textures:** Evanatt (created in Substance Designer)
-- **Fluid simulation & raymarching system:** Evanatt + Qwen (IA)
