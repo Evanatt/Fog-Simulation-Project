@@ -21,7 +21,7 @@ namespace FogSimulation.Editor
         {
             List<FogPaintLayer> layers = s.PaintLayers;
             for (int i = 0; i < layers.Count; i++)
-                if (layers[i].mask != null || layers[i].color != null) return true;
+                if (layers[i].mask != null || layers[i].color != null || layers[i].zoneColor != null) return true;
             return false;
         }
 
@@ -55,6 +55,9 @@ namespace FogSimulation.Editor
             copy.name = $"{source.name} Copy";
             copy.mask = CopyTexture(source.mask);
             copy.color = CopyTexture(source.color);
+            copy.zoneColor = CopyTexture(source.zoneColor);
+            copy.fromLights = false;
+            copy.bakedLights = new Vector4[0];
             int index = Mathf.Clamp(s.activePaintLayer, 0, s.PaintLayers.Count - 1) + 1;
             s.PaintLayers.Insert(index, copy);
             Select(feature, index);
@@ -172,8 +175,10 @@ namespace FogSimulation.Editor
 
         private static string Contents(FogPaintLayer layer)
         {
-            if (layer.mask != null) return layer.color != null ? "Fog, color" : "Fog";
-            return layer.color != null ? "Color" : "Empty";
+            if (layer.fromLights) return "Lights";
+            bool color = layer.color != null || (layer.useZoneColors && layer.zoneColor != null);
+            if (layer.mask != null) return color ? "Fog, color" : "Fog";
+            return color ? "Color" : "Empty";
         }
         #endregion
     }

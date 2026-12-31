@@ -1,5 +1,6 @@
 #pragma warning disable CS0672
 #pragma warning disable CS0618
+using System.Collections.Generic;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -111,6 +112,9 @@ namespace FogSimulation
                 float intensity = item.finalColor.maxColorComponent;
                 if (intensity < 0.001f) continue;
 
+                bool baked = !directional && Settings.LightTintsFog && IsLightBaked(item.localToWorldMatrix.GetColumn(3), item.range);
+                if (baked && !Settings.LightThinsFog) continue;
+
                 Light light = item.light;
                 Matrix4x4 toWorld = item.localToWorldMatrix;
                 Vector4 position = toWorld.GetColumn(3);
@@ -126,7 +130,7 @@ namespace FogSimulation
                 _lights.position[count] = new Vector4(position.x, position.y, position.z, kind);
                 _lights.direction[count] = new Vector4(forward.x, forward.y, forward.z, intensity);
                 Color tint = item.finalColor / intensity;
-                _lights.color[count] = new Vector4(tint.r, tint.g, tint.b, 1f);
+                _lights.color[count] = baked ? Vector4.zero : new Vector4(tint.r, tint.g, tint.b, 1f);
                 _lights.cone[count] = new Vector4(1f / Mathf.Max(item.range * item.range, 0.0001f), outer, 1f / Mathf.Max(inner - outer, 0.001f), item.range);
                 CollectCookie(count, light, item, directional, spot, shadows);
                 count++;
@@ -135,6 +139,15 @@ namespace FogSimulation
             for (int i = count; i < _lights.count; i++)
                 _lights.cookie[i] = null;
             _lights.count = count;
+        }
+
+        private bool IsLightBaked(Vector3 position, float range)
+        {
+            if (!Settings.enablePaintMask) return false;
+            List<FogPaintLayer> layers = Settings.PaintLayers;
+            for (int i = 0; i < layers.Count; i++)
+                if (layers[i].ReplacesLights && layers[i].HasBaked(position, range)) return true;
+            return false;
         }
 
         private void CollectCookie(int index, Light light, in VisibleLight item, bool directional, bool spot, float shadows)

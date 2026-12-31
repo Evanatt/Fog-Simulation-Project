@@ -18,9 +18,34 @@ namespace FogSimulation
         public Texture2D mask;
         public Texture2D color;
 
+        public bool useZoneColors;
+        public float zoneColorReach = 3f;
+        public Texture2D zoneColor;
+        [HideInInspector] public int[] zoneKeys = new int[0];
+        [HideInInspector] public int zoneHash;
+
+        [HideInInspector] public bool fromLights;
+        [HideInInspector] public Vector4[] bakedLights = new Vector4[0];
+
         public bool Visible => enabled && strength > 0.001f;
         public bool AddsFog => Visible && mask != null;
         public bool AddsColor => Visible && color != null;
+        public bool AddsZoneColor => Visible && useZoneColors && zoneColor != null;
+        public bool ReplacesLights => Visible && fromLights && color != null && bakedLights != null && bakedLights.Length > 0;
+
+        public bool HasBaked(Vector3 position, float range)
+        {
+            if (bakedLights == null) return false;
+            for (int i = 0; i < bakedLights.Length; i++)
+            {
+                Vector4 light = bakedLights[i];
+                float x = light.x - position.x;
+                float y = light.y - position.y;
+                float z = light.z - position.z;
+                if (x * x + y * y + z * z < 0.0025f && Mathf.Abs(light.w - range) < 0.05f) return true;
+            }
+            return false;
+        }
 
         public FogPaintLayer Clone() => (FogPaintLayer)MemberwiseClone();
 

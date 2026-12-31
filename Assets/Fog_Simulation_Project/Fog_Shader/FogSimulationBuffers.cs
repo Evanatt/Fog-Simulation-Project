@@ -58,15 +58,17 @@ namespace FogSimulation
             public int maskCount;
             public int colorCount;
             public readonly Texture[] masks = new Texture[FogPaintLayer.MaxLayers];
-            public readonly Texture[] colors = new Texture[FogPaintLayer.MaxLayers];
+            public readonly Texture[] colors = new Texture[FogPaintLayer.MaxLayers * 2];
             public readonly float[] maskStrength = new float[FogPaintLayer.MaxLayers];
-            public readonly float[] colorStrength = new float[FogPaintLayer.MaxLayers];
+            public readonly float[] colorStrength = new float[FogPaintLayer.MaxLayers * 2];
         }
 
         private Texture2D _fogCurveLUT;
         private readonly Color32[] _lutPixels = new Color32[256];
         private int _curveHash;
         private int _lastPaintHash;
+        private int _confirmSteps;
+        private float _nextConfirm;
         private readonly PaintLayerSet _layers = new PaintLayerSet();
         private static bool s_PaintDirty = true;
         private static int s_PaintVersion;
@@ -79,6 +81,8 @@ namespace FogSimulation
         private const int TINT_MAP_RES = 512;
         private const int MAX_FLUID_RES = 768;
         private const int SHAPE_FAR_RES = 512;
+        private const int CONFIRM_COUNT = 6;
+        private const float CONFIRM_DELAY = 0.25f;
         private const int PAINT_MERGE_PASS = 18;
         private const int ZONE_TINT_PASS = 19;
         private const int PAINT_TINT_PASS = 20;
@@ -162,6 +166,17 @@ namespace FogSimulation
             _bakedFarHash = 0;
             _shapeDirty = true;
             _farBakeCamera = null;
+            s_PaintDirty = true;
+            _confirmSteps = 0;
+            _nextConfirm = Time.realtimeSinceStartup + CONFIRM_DELAY;
+        }
+
+        private void ConfirmBakes(float now)
+        {
+            if (_confirmSteps >= CONFIRM_COUNT || now < _nextConfirm) return;
+            _nextConfirm = now + CONFIRM_DELAY * (2 << _confirmSteps++);
+            _bakedZoneHash = 0;
+            _bakedFarHash = 0;
             s_PaintDirty = true;
         }
 
@@ -357,11 +372,8 @@ namespace FogSimulation
                     _layers.masks[_layers.maskCount] = layer.mask;
                     _layers.maskStrength[_layers.maskCount++] = layer.strength;
                 }
-                if (layer.AddsColor && _layers.colorCount < FogPaintLayer.MaxLayers)
-                {
-                    _layers.colors[_layers.colorCount] = layer.color;
-                    _layers.colorStrength[_layers.colorCount++] = layer.strength;
-                }
+                if (layer.AddsZoneColor) AddColorLayer(layer.zoneColor, layer.strength);
+                if (layer.AddsColor) AddColorLayer(layer.color, layer.strength);
             }
             if (_layers.maskCount == 0) return false;
 
@@ -380,6 +392,13 @@ namespace FogSimulation
             bool needsBake = s_PaintDirty;
             if (consumeDirty) s_PaintDirty = false;
             return needsBake;
+        }
+
+        private void AddColorLayer(Texture2D texture, float strength)
+        {
+            if (_layers.colorCount >= _layers.colors.Length) return;
+            _layers.colors[_layers.colorCount] = texture;
+            _layers.colorStrength[_layers.colorCount++] = strength;
         }
 
         private static bool EnsurePaintBuffer(ref RTHandle handle, int res, string name)
@@ -407,6 +426,7 @@ namespace FogSimulation
                 hash = hash * 31 + (layer.Visible ? layer.strength.GetHashCode() : 0);
                 hash = hash * 31 + (layer.mask != null ? layer.mask.GetInstanceID() : 0);
                 hash = hash * 31 + (layer.color != null ? layer.color.GetInstanceID() : 0);
+                hash = hash * 31 + (layer.AddsZoneColor ? layer.zoneColor.GetInstanceID() : 0);
             }
             return hash;
         }
@@ -473,7 +493,9 @@ namespace FogSimulation
             _lastPaintHash = 0;
             s_PaintDirty = true;
             for (int i = 0; i < FogPaintLayer.MaxLayers; i++)
-                _layers.masks[i] = _layers.colors[i] = null;
+                _layers.masks[i] = null;
+            for (int i = 0; i < _layers.colors.Length; i++)
+                _layers.colors[i] = null;
         }
         #endregion
     }

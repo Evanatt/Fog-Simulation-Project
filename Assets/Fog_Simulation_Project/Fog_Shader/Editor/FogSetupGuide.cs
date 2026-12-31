@@ -176,7 +176,7 @@ namespace FogSimulation.Editor
                 {
                     "In a Fog Zone, turn on Own Color and choose it. Where two zones meet, the colors blend over the Blend Distance.",
                     "To paint it, turn on Paint Mode and choose the Color brush. It works over zones and over painted fog.",
-                    "Hold Shift to erase only the color, or Ctrl to smooth it.",
+                    "To remove color and keep the fog, choose the Erase brush and set Erases to Only Color. With the Color brush, Shift does the same.",
                     "Color Softness, in Paint Mask, sets how gradually painted colors mix."
                 }
             },
@@ -204,6 +204,33 @@ namespace FogSimulation.Editor
                     "Change the color, density and contrast in Fog Appearance.",
                     "Change how much the fog moves in Simulation and Wind.",
                     "Press Save New to keep your own look."
+                }
+            },
+            new Topic
+            {
+                Title = "Blend zone colors with the paint",
+                Summary = "A paint layer can take the colors of the Fog Zones, so the brush mixes them with yours.",
+                BestFor = "Soft borders between zones and painted fog.",
+                Steps = new[]
+                {
+                    "Turn on Own Color in the zones, select a layer in Paint Mask and turn on Include Fog Zone Colors.",
+                    "Zone Color Reach sets how far each color spreads into the painted fog around the zone.",
+                    "Choose the Smooth brush with Smooth Color Too on, and go over the border between two colors.",
+                    "With the Color brush, press C to pick the color of the fog under the brush.",
+                    "If you turn the zones off, the layer keeps their colors until you press Clear Color of This Layer."
+                }
+            },
+            new Topic
+            {
+                Title = "Bake the color of still lights",
+                Summary = "Save the color of static lights in a paint layer. It is optional: a few lights cost very little in real time.",
+                BestFor = "Scenes with many Point or Spot lights that never move.",
+                Steps = new[]
+                {
+                    "Select the lights that never move and turn on Static at the top of the Inspector. It is not the Mode setting of the light.",
+                    "In Paint Mask, turn on Use Paint Mask and press Bake Light Colors.",
+                    "The color goes to its own layer, called Baked Lights. Those lights no longer add color in real time.",
+                    "If you move a light or change its color, press Rebake Light Colors."
                 }
             },
             new Topic

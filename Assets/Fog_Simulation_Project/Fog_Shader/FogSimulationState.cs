@@ -1014,23 +1014,25 @@ namespace FogSimulation
             }
         }
 
-        private float ReliefShiftAt(float x, float z)
-        {
-            if (!Settings.ReliefActive || !Settings.reliefMapAsset.isReadable) return 0f;
+        private float ReliefShiftAt(float x, float z) => ReliefShift(Settings, x, z);
 
-            Vector2 size = Vector2.Max(Settings.reliefWorldMax - Settings.reliefWorldMin, new Vector2(1f, 1f));
-            float u = (x - Settings.reliefWorldMin.x) / size.x;
-            float v = (z - Settings.reliefWorldMin.y) / size.y;
+        public static float ReliefShift(FogSimulationSettings settings, float x, float z)
+        {
+            if (!settings.ReliefActive || !settings.reliefMapAsset.isReadable) return 0f;
+
+            Vector2 size = Vector2.Max(settings.reliefWorldMax - settings.reliefWorldMin, new Vector2(1f, 1f));
+            float u = (x - settings.reliefWorldMin.x) / size.x;
+            float v = (z - settings.reliefWorldMin.y) / size.y;
             if (u <= 0f || u >= 1f || v <= 0f || v >= 1f) return 0f;
 
-            NativeArray<ushort> data = Settings.reliefMapAsset.GetPixelData<ushort>(0);
-            int width = Settings.reliefMapAsset.width;
-            int height = Settings.reliefMapAsset.height;
+            NativeArray<ushort> data = settings.reliefMapAsset.GetPixelData<ushort>(0);
+            int width = settings.reliefMapAsset.width;
+            int height = settings.reliefMapAsset.height;
             int px = Mathf.Min((int)(u * width), width - 1);
             int py = Mathf.Min((int)(v * height), height - 1);
             int index = (py * width + px) * 2;
             if (index + 1 >= data.Length || data[index + 1] < 32768) return 0f;
-            return Mathf.Lerp(Settings.reliefMinY, Settings.reliefMaxY, data[index] / 65535f) - Settings.fogFloorY;
+            return Mathf.Lerp(settings.reliefMinY, settings.reliefMaxY, data[index] / 65535f) - settings.fogFloorY;
         }
 
         private void GetFogHeightRange(Vector3 position, out float minY, out float maxY)

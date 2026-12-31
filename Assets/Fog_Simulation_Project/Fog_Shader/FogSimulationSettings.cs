@@ -33,6 +33,13 @@ namespace FogSimulation
         Color = 4
     }
 
+    public enum FogEraseTarget
+    {
+        [InspectorName("Fog and Color")] FogAndColor = 0,
+        [InspectorName("Only Color")] OnlyColor = 1,
+        [InspectorName("Only Fog")] OnlyFog = 2
+    }
+
     public enum FogPaintBlend
     {
         Merge = 0,
@@ -171,6 +178,9 @@ namespace FogSimulation
         [Range(0f, 5f)]
         public float paintColorSoftness = 0.5f;
 
+        [Range(0.1f, 3f)]
+        public float bakedLightStrength = 1f;
+
         public FogPaintBlend paintBlend = FogPaintBlend.Merge;
         public string paintTargetTag = "ground";
         public int paintResolution = 512;
@@ -244,7 +254,7 @@ namespace FogSimulation
             {
                 List<FogPaintLayer> layers = PaintLayers;
                 for (int i = 0; i < layers.Count; i++)
-                    if (layers[i].AddsColor) return true;
+                    if (layers[i].AddsColor || layers[i].AddsZoneColor) return true;
                 return false;
             }
         }

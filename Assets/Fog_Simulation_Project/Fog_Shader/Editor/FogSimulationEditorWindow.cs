@@ -554,8 +554,18 @@ namespace FogSimulation.Editor
             if (FogPaintTool.Mode == FogPaintMode.Color)
             {
                 FogPaintTool.BrushColor = EditorGUILayout.ColorField(new GUIContent("Brush Color"), FogPaintTool.BrushColor, true, false, false);
-                EditorGUILayout.HelpBox("Changes the color of the fog that is already there. If the stroke starts where there is none, it also adds fog.", MessageType.Info);
+                EditorGUILayout.HelpBox("Changes the color of the fog that is already there. If the stroke starts where there is none, it also adds fog. Press C in the Scene view to pick the color under the brush.", MessageType.Info);
             }
+
+            if (FogPaintTool.Mode == FogPaintMode.Erase)
+            {
+                FogPaintTool.EraseTarget = (FogEraseTarget)EditorGUILayout.EnumPopup(new GUIContent("Erases", "Only Color keeps the fog and brings back its natural color."), FogPaintTool.EraseTarget);
+                if (FogPaintTool.EraseTarget == FogEraseTarget.OnlyColor)
+                    EditorGUILayout.HelpBox("The fog stays. A Fog Zone that is turned on still shows its own color.", MessageType.Info);
+            }
+
+            if (FogPaintTool.Mode == FogPaintMode.Smooth)
+                FogPaintTool.SmoothColor = EditorGUILayout.Toggle(new GUIContent("Smooth Color Too", "The Smooth brush also mixes the painted colors, and the Fog Zone colors if the layer includes them."), FogPaintTool.SmoothColor);
 
             if (FogPaintTool.Mode == FogPaintMode.Add && FogPaintTool.IsMaskFull(s.ActivePaintMask))
             {
@@ -566,6 +576,7 @@ namespace FogSimulation.Editor
 
             EditorGUILayout.Space(3);
             DrawLayerTextures(feature, s);
+            DrawLayerColors(feature, s);
 
             s.paintResolution = EditorGUILayout.IntPopup("Asset Resolution", s.paintResolution >= 768 ? 1024 : 512, new[] { "512", "1024" }, new[] { 512, 1024 });
 
@@ -617,8 +628,6 @@ namespace FogSimulation.Editor
             if (s.HasPaintedColor)
             {
                 s.paintColorSoftness = EditorGUILayout.Slider(new GUIContent("Color Softness (m)", "How gradually painted colors mix with each other and with the fog around them."), s.paintColorSoftness, 0f, 5f);
-                if (s.ActiveLayer.color != null && GUILayout.Button("Clear Color of This Layer"))
-                    FogPaintTool.ClearPaintColor(s.ActiveLayer);
             }
 
             bool prevSmooth = s.smoothPaintEdges;
@@ -636,6 +645,7 @@ namespace FogSimulation.Editor
                 EditorGUILayout.Space(4);
                 DrawSmallPreview($"Mask of \"{s.ActiveLayer.name}\"", s.ActivePaintMask);
             }
+            DrawLightBake(feature, s);
         }
 
         private static void DrawLayerTextures(FogSimulationFeature feature, FogSimulationSettings s)
@@ -650,6 +660,58 @@ namespace FogSimulation.Editor
             layer.mask = mask;
             layer.color = color;
             FogPaintLayers.MarkChanged(feature);
+        }
+
+        private static void DrawLayerColors(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            FogPaintLayer layer = s.ActiveLayer;
+            bool includes = layer != null && layer.useZoneColors;
+            if (layer == null || !layer.fromLights)
+            {
+                EditorGUI.BeginChangeCheck();
+                bool wanted = EditorGUILayout.Toggle(new GUIContent("Include Fog Zone Colors",
+                    "Copies the Own Color of the Fog Zones into this layer, under the painted color. It stays when the zones are turned off."), includes);
+                float reach = layer != null ? layer.zoneColorReach : 3f;
+                if (wanted)
+                    reach = EditorGUILayout.Slider(new GUIContent("Zone Color Reach (m)", "How far the color of a zone spreads into the painted fog around it."), reach, 0.5f, 20f);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(feature, "Fog Zone Colors in Layer");
+                    layer = s.EnsureActiveLayer();
+                    layer.zoneColorReach = reach;
+                    if (wanted != includes) FogPaintColors.SetZoneColors(feature, wanted);
+                    EditorUtility.SetDirty(feature);
+                }
+                if (wanted && !FogPaintColors.HasColoredZone())
+                    EditorGUILayout.HelpBox(layer.zoneKeys.Length > 0
+                        ? "The zones are off. This layer keeps their colors until you press Clear Color."
+                        : "No Fog Zone has its own color. Turn on Own Color in a zone to see it here.", MessageType.Info);
+            }
+
+            bool hasZoneColor = layer != null && layer.useZoneColors && layer.zoneColor != null;
+            if (layer == null || (layer.color == null && !hasZoneColor)) return;
+            DrawColorPreview(s, layer, hasZoneColor);
+            if (GUILayout.Button(new GUIContent("Clear Color of This Layer", "Removes the painted color and the colors taken from zones or lights. The fog stays.")))
+                EditorApplication.delayCall += () => FogPaintTool.ClearPaintColor(feature, layer);
+        }
+
+        private static void DrawColorPreview(FogSimulationSettings s, FogPaintLayer layer, bool hasZoneColor)
+        {
+            EditorGUILayout.LabelField(hasZoneColor ? "Layer Color (paint over Fog Zones)" : "Layer Color", EditorStyles.miniLabel);
+            Rect rect = PreviewRect();
+            if (Event.current.type != EventType.Repaint) return;
+            Color fog = s.fogColor;
+            EditorGUI.DrawRect(rect, new Color(fog.r * 0.5f, fog.g * 0.5f, fog.b * 0.5f, 1f));
+            if (hasZoneColor) GUI.DrawTexture(rect, layer.zoneColor, ScaleMode.StretchToFill, true);
+            if (layer.color != null) GUI.DrawTexture(rect, layer.color, ScaleMode.StretchToFill, true);
+        }
+
+        private static Rect PreviewRect()
+        {
+            float size = Mathf.Min(EditorGUIUtility.currentViewWidth - 70f, 150f);
+            Rect rect = GUILayoutUtility.GetRect(size, size, GUILayout.ExpandWidth(false));
+            rect.x += (EditorGUIUtility.currentViewWidth - size) * 0.5f - 12f;
+            return rect;
         }
 
         private static readonly GUIContent[] s_WallDetailLabels =
@@ -675,6 +737,44 @@ namespace FogSimulation.Editor
                     new GUIContent("Color Strength", "How strongly the lights color the fog. Density and brightness stay the same."), s.lightTintStrength, 0f, 3f);
                 EditorGUILayout.HelpBox("Uses the color, intensity and range of each Point and Spot light. The fog keeps its own color where they do not reach.", MessageType.Info);
             }
+        }
+
+        private static void DrawLightBake(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            EditorGUILayout.Space(4f);
+            EditorGUILayout.LabelField(new GUIContent("Bake Light Colors", "Optional. Saves the color of the static Point and Spot lights in a paint layer, so it is not calculated while the game runs."), EditorStyles.boldLabel);
+            if (!s.enablePaintMask)
+            {
+                EditorGUILayout.HelpBox("Turn on Use Paint Mask to bake light colors. They are saved in a paint layer.", MessageType.Info);
+                return;
+            }
+
+            FogPaintLayer baked = FogPaintColors.FindBakedLayer(s);
+            FogPaintColors.LightSummary lights = FogPaintColors.Summarize(s);
+            bool anyStatic = lights.baked + lights.pending > 0;
+            if (!anyStatic)
+            {
+                EditorGUILayout.HelpBox("There is no static Point or Spot light in this scene, so there is nothing to bake. Select the lights that never move and turn on Static at the top of the Inspector. It is not the Mode setting of the light. Lights with a cookie are not baked.", MessageType.Warning);
+                using (new EditorGUI.DisabledScope(lights.moving == 0))
+                    if (GUILayout.Button($"Select Lights That Are Not Static ({lights.moving})"))
+                        FogPaintColors.SelectMovingLights();
+            }
+
+            s.bakedLightStrength = EditorGUILayout.Slider(new GUIContent("Baked Color Strength", "How strongly the baked lights color the fog. Rebake to see the change."), s.bakedLightStrength, 0.1f, 3f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(!anyStatic))
+                    if (GUILayout.Button(baked != null ? "Rebake Light Colors" : "Bake Light Colors"))
+                        EditorApplication.delayCall += () => FogPaintColors.BakeLights(feature);
+                using (new EditorGUI.DisabledScope(baked == null))
+                    if (GUILayout.Button("Remove Bake"))
+                        EditorApplication.delayCall += () => FogPaintColors.RemoveBakedLights(feature);
+            }
+
+            EditorGUILayout.LabelField($"Baked: {lights.baked}   Static, not baked: {lights.pending}   Not static: {lights.moving}   With cookie: {lights.cookies}", EditorStyles.miniLabel);
+            EditorGUILayout.HelpBox(baked == null
+                ? "With only a few lights, the real-time color costs very little and you do not need this."
+                : $"The layer \"{baked.name}\" holds the baked colors. Rebake if you move a light or change its color. Rebaking replaces anything painted on that layer.", MessageType.Info);
         }
 
         private static void DrawLightReaction(FogSimulationSettings s)
@@ -1037,10 +1137,7 @@ namespace FogSimulation.Editor
         private static void DrawSmallPreview(string label, Texture tex)
         {
             EditorGUILayout.LabelField(label, EditorStyles.miniLabel);
-            float size = Mathf.Min(EditorGUIUtility.currentViewWidth - 70f, 150f);
-            Rect rect = GUILayoutUtility.GetRect(size, size, GUILayout.ExpandWidth(false));
-            rect.x += (EditorGUIUtility.currentViewWidth - size) * 0.5f - 12f;
-            EditorGUI.DrawPreviewTexture(rect, tex, null, ScaleMode.ScaleToFit);
+            EditorGUI.DrawPreviewTexture(PreviewRect(), tex, null, ScaleMode.ScaleToFit);
         }
 
         private static void AddFogZoneToScene(FogSimulationSettings s, FogZoneShape shape)

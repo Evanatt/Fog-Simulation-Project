@@ -81,8 +81,19 @@ The brush paints on the layer selected in **Paint Mask > Layers**. Each layer ha
 There are three ways to color the fog, and they work together:
 
 1. **One zone:** turn on **Own Color** in a Fog Zone. Where it meets other fog, the colors blend over the **Blend Distance**.
-2. **By hand:** in Paint Mode, choose the **Color** brush. It goes on top of the color of the zones. Hold Shift to erase only the color, or Ctrl to smooth it. **Color Softness** sets how gradually painted colors mix.
+2. **By hand:** in Paint Mode, choose the **Color** brush. It goes on top of the color of the zones. To remove color and keep the fog, choose the **Erase** brush and set **Erases** to **Only Color**. With the Color brush, Shift does the same and Ctrl smooths the color. **Color Softness** sets how gradually painted colors mix. Press C to pick the color under the brush.
 3. **From lights:** in **Light Reaction**, turn on **Color from Point and Spot Lights**. The top of the fog takes the color of each light within its range. Density and brightness stay the same.
+
+### Blend zones and paint
+
+- **Smooth Color Too:** the Smooth brush also mixes the colors, not only the fog.
+- **Include Fog Zone Colors:** a paint layer takes the color of the zones that have **Own Color**. The preview in Paint Mask shows them under your paint, and the Smooth brush mixes both. **Zone Color Reach** sets how far they spread into the painted fog.
+- The layer follows the zones when you move or recolor them in the Editor. If you turn the zones off, it keeps their colors until you press **Clear Color of This Layer**.
+- If you turn Paint Mask off, each zone shows only its own color.
+
+### Bake light colors (optional)
+
+**Bake Light Colors**, in Paint Mask, saves the color of static Point and Spot lights in a layer called **Baked Lights**. First select the lights that never move and turn on **Static** at the top of the Inspector. It is not the **Mode** setting of the light. The bake and its strength belong to the scene, not to the Look Preset. Baked lights no longer add color in real time, so the color is not counted twice. Lights with a cookie are not baked. Rebaking replaces only that layer. A few lights cost very little in real time, so most scenes do not need it.
 
 ## Look Presets and Scene Profiles
 

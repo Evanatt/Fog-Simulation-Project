@@ -27,6 +27,7 @@ namespace FogSimulation
         [SerializeField] private List<FogPaintLayer> paintLayers = new List<FogPaintLayer>();
         public int activePaintLayer;
         public float paintColorSoftness = 0.5f;
+        public float bakedLightStrength = 1f;
         public FogPaintBlend paintBlend = FogPaintBlend.Merge;
         public string paintTargetTag = "ground";
         public int paintResolution = 512;
@@ -76,6 +77,7 @@ namespace FogSimulation
             paintLayers = FogPaintLayer.CloneAll(source.PaintLayers);
             activePaintLayer = source.activePaintLayer;
             paintColorSoftness = source.paintColorSoftness;
+            bakedLightStrength = source.bakedLightStrength;
             paintBlend = source.paintBlend;
             paintTargetTag = source.paintTargetTag;
             paintResolution = source.paintResolution;
@@ -121,6 +123,7 @@ namespace FogSimulation
             target.PaintLayers = FogPaintLayer.CloneAll(paintLayers);
             target.activePaintLayer = activePaintLayer;
             target.paintColorSoftness = paintColorSoftness;
+            target.bakedLightStrength = bakedLightStrength;
             target.paintBlend = paintBlend;
             target.paintTargetTag = paintTargetTag;
             target.paintResolution = paintResolution;

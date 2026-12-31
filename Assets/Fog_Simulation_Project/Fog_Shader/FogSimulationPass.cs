@@ -424,6 +424,7 @@ namespace FogSimulation
 
             float now = Time.realtimeSinceStartup;
             bool shouldStep = ClaimSimulationDriver(cameraData.camera, now) && ((_lastSimRealtime < 0f) || (now - _lastSimRealtime >= minInterval));
+            ConfirmBakes(now);
             bool needsPaintBake = EnsurePaintBuffers(shouldStep);
 
             TextureHandle zoneMapHandle = renderGraph.ImportTexture(_zoneMapHandle);

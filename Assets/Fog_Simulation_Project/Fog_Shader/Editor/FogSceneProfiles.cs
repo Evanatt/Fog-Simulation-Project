@@ -18,7 +18,10 @@ namespace FogSimulation.Editor
         static FogSceneProfiles()
         {
             EditorSceneManager.sceneSaving += (scene, path) => Store(scene, true);
-            EditorSceneManager.sceneClosing += (scene, removing) => Store(scene, false);
+            EditorSceneManager.sceneClosing += (scene, removing) =>
+            {
+                if (!EditorApplication.isPlayingOrWillChangePlaymode) Store(scene, false);
+            };
             EditorSceneManager.sceneOpened += OnSceneOpened;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
         }
@@ -104,6 +107,7 @@ namespace FogSimulation.Editor
                     string suffix = i == 0 ? string.Empty : (i + 1).ToString();
                     layer.mask = CopyMap(layer.mask, $"{folder}/{file}_Paint{suffix}.asset");
                     layer.color = CopyMap(layer.color, $"{folder}/{file}_Color{suffix}.asset");
+                    layer.zoneColor = CopyMap(layer.zoneColor, $"{folder}/{file}_ZoneColor{suffix}.asset");
                 }
                 s.reliefMapAsset = CopyMap(s.reliefMapAsset, $"{folder}/{file}_Relief.asset");
                 s.wallMapAsset = CopyMap(s.wallMapAsset, $"{folder}/{file}_Walls.asset");
@@ -153,6 +157,7 @@ namespace FogSimulation.Editor
         #region Internal
         private static void Write(FogSceneProfile profile, FogSimulationSettings s, Scene zonesFrom)
         {
+            string before = EditorJsonUtility.ToJson(profile);
             profile.CaptureFrom(s);
             if (zonesFrom.IsValid())
             {
@@ -170,7 +175,7 @@ namespace FogSimulation.Editor
                     });
                 }
             }
-            EditorUtility.SetDirty(profile);
+            if (EditorJsonUtility.ToJson(profile) != before) EditorUtility.SetDirty(profile);
             AssetDatabase.SaveAssetIfDirty(profile);
         }
 
