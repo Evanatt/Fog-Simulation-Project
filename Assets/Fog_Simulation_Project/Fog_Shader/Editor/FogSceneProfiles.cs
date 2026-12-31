@@ -98,7 +98,13 @@ namespace FogSimulation.Editor
             {
                 string folder = Path.GetDirectoryName(path).Replace('\\', '/');
                 string file = Path.GetFileNameWithoutExtension(path);
-                s.paintMaskAsset = CopyMap(s.paintMaskAsset, $"{folder}/{file}_Paint.asset");
+                for (int i = 0; i < s.PaintLayers.Count; i++)
+                {
+                    FogPaintLayer layer = s.PaintLayers[i];
+                    string suffix = i == 0 ? string.Empty : (i + 1).ToString();
+                    layer.mask = CopyMap(layer.mask, $"{folder}/{file}_Paint{suffix}.asset");
+                    layer.color = CopyMap(layer.color, $"{folder}/{file}_Color{suffix}.asset");
+                }
                 s.reliefMapAsset = CopyMap(s.reliefMapAsset, $"{folder}/{file}_Relief.asset");
                 s.wallMapAsset = CopyMap(s.wallMapAsset, $"{folder}/{file}_Walls.asset");
                 FogSimulationPass.MarkPaintMaskDirty();

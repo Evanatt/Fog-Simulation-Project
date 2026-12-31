@@ -95,8 +95,7 @@ namespace FogSimulation
         private int _activeZoneCount;
         private int _areaCount;
         private bool _paintIsArea;
-        private static Texture2D s_PaintAreaAsset;
-        private static int s_PaintAreaVersion = -1;
+        private static int s_PaintAreaHash;
         private static Vector4 s_PaintAreaUV;
         private float _zonesMaxY;
         private float _zonesMinY;
@@ -113,6 +112,10 @@ namespace FogSimulation
         private float _liftHold;
         private Vector2 _wallClimbOrigin;
         private int _zoneHash;
+        private int _areaHash;
+        private int _bakedFarHash;
+        private bool _useTint;
+        private readonly Vector4[] _zoneTint = new Vector4[MAX_ZONES];
         private int _obstacleCount;
         private int _movingWallCount;
         private int _bakedZoneHash;
@@ -133,7 +136,6 @@ namespace FogSimulation
         public Vector2 LastPlayerUV { get; private set; } = Vector2.one * 0.5f;
         public float LastPlayerSpeed => _playerSpeed;
         public float DebugDt { get; private set; }
-        public float DebugPlayerSpeed => _playerSpeed;
         public bool DebugGrounded { get; private set; }
         public int ActiveZoneCount => _activeZoneCount;
         #endregion
@@ -177,6 +179,7 @@ namespace FogSimulation
             UpdateColliders(cam, areaSize);
 
             ApplySimulationUniforms(areaSize, dt);
+            _areaHash = HashAreas();
             _zoneHash = HashZoneInputs();
         }
 
@@ -346,13 +349,10 @@ namespace FogSimulation
 
                 float radiusUV = Mathf.Clamp(Settings.playerRadiusUV, 0.005f, 0.25f);
                 _material.SetVector(s_PlayerUV, playerUV);
-                _material.SetVector(s_PlayerVelUV, _playerVelUV);
                 _material.SetVector(s_JumpInertiaVel, _lastAirMoveVelUV);
                 _material.SetFloat(s_PlayerSpeed, _playerSpeed);
                 _material.SetFloat(s_PlayerRadius, radiusUV);
-                _material.SetFloat(s_PlayerStrength, Settings.playerDisplacementStrength);
                 _material.SetFloat(s_PlayerHeightFactor, heightFactor);
-                _material.SetVector(s_PlayerGroundUV, _lastGroundedPlayerUV);
             }
             else
             {
@@ -363,11 +363,9 @@ namespace FogSimulation
                 _wasAirborne = false;
                 _airTime = 0f;
                 _material.SetVector(s_PlayerUV, s_NoPlayerUV);
-                _material.SetVector(s_PlayerVelUV, Vector2.zero);
                 _material.SetVector(s_JumpInertiaVel, Vector2.zero);
                 _material.SetFloat(s_PlayerSpeed, 0f);
                 _material.SetFloat(s_PlayerRadius, 0.03f);
-                _material.SetFloat(s_PlayerStrength, 0f);
                 _material.SetFloat(s_PlayerHeightFactor, 0f);
             }
 
@@ -577,7 +575,7 @@ namespace FogSimulation
         {
             float shift = ReliefShiftAt(center.x, center.z);
             floor = Settings.fogFloorY + shift;
-            if (!Settings.useZones) return true;
+            if (!Settings.UsesAreas) return true;
 
             const float margin = 2f;
             float bottom = center.y - half.y;
@@ -613,13 +611,15 @@ namespace FogSimulation
             _activeZoneCount = 0;
             _areaCount = 0;
             _paintIsArea = false;
+            _useTint = Settings.enablePaintMask && Settings.HasPaintedColor;
             _zonesMinY = Settings.fogFloorY;
             _zonesMaxY = Settings.fogFloorY + Mathf.Max(Settings.fogHeight, 0.05f);
             _fixedZonesMinY = NoFixedZone;
             _fixedZonesMaxY = -NoFixedZone;
-            if (!Settings.useZones) return;
+            if (!Settings.UsesAreas) return;
 
-            for (int i = 0; i < FogZone.Active.Count; i++)
+            int sceneZones = Settings.useZones ? FogZone.Active.Count : 0;
+            for (int i = 0; i < sceneZones; i++)
             {
                 FogZone zone = FogZone.Active[i];
                 if (zone == null || !zone.isActiveAndEnabled) continue;
@@ -630,7 +630,7 @@ namespace FogSimulation
             }
 
             Vector4 paintArea = default;
-            _paintIsArea = Settings.PaintJoinsZones && TryGetPaintedArea(Settings, out paintArea);
+            _paintIsArea = Settings.PaintAddsFog && TryGetPaintedArea(Settings, out paintArea);
             int limit = _paintIsArea ? MAX_ZONES - 1 : MAX_ZONES;
             if (_zoneCandidates.Count > limit)
                 _zoneCandidates.Sort(s_CompareZonesByDist);
@@ -705,6 +705,9 @@ namespace FogSimulation
 
             _zoneHeights[index] = new Vector4(minY, maxY, zone.baseDensity, wall);
             _zoneWind[index] = new Vector4(windDir.x, windDir.y, windSpeed, 0f);
+            Color tint = QualitySettings.activeColorSpace == ColorSpace.Linear ? zone.customColor.linear : zone.customColor;
+            _zoneTint[index] = zone.useCustomColor ? new Vector4(tint.r, tint.g, tint.b, 1f) : Vector4.zero;
+            _useTint |= zone.useCustomColor;
 
             Vector4 boundsMin = bounds.min;
             Vector4 boundsMax = bounds.max;
@@ -775,24 +778,37 @@ namespace FogSimulation
         public static bool TryGetPaintedArea(FogSimulationSettings settings, out Vector4 area)
         {
             area = default;
-            Texture2D mask = settings.paintMaskAsset;
-            if (mask == null) return false;
-            if (s_PaintAreaAsset != mask || s_PaintAreaVersion != s_PaintVersion)
+            int hash = HashPaint(settings);
+            if (s_PaintAreaHash != hash)
             {
-                s_PaintAreaAsset = mask;
-                s_PaintAreaVersion = s_PaintVersion;
-                s_PaintAreaUV = MeasurePaint(mask);
+                s_PaintAreaHash = hash;
+                s_PaintAreaUV = MeasureLayers(settings.PaintLayers);
             }
 
             Vector2 origin = settings.paintWorldMin;
             Vector2 size = settings.paintWorldMax - origin;
-            float margin = settings.smoothPaintEdges ? settings.paintSmoothRadius * 3f / Mathf.Max(mask.width, 1) : 0f;
+            float margin = settings.smoothPaintEdges ? settings.paintSmoothRadius * 3f / 512f : 0f;
             area = new Vector4(
                 origin.x + (s_PaintAreaUV.x - margin) * size.x,
                 origin.y + (s_PaintAreaUV.y - margin) * size.y,
                 origin.x + (s_PaintAreaUV.z + margin) * size.x,
                 origin.y + (s_PaintAreaUV.w + margin) * size.y);
             return s_PaintAreaUV.z > s_PaintAreaUV.x;
+        }
+
+        private static Vector4 MeasureLayers(List<FogPaintLayer> layers)
+        {
+            Vector4 total = Vector4.zero;
+            for (int i = 0; i < layers.Count; i++)
+            {
+                if (!layers[i].AddsFog) continue;
+                Vector4 area = MeasurePaint(layers[i].mask);
+                if (area.z <= area.x) continue;
+                total = total.z > total.x
+                    ? new Vector4(Mathf.Min(total.x, area.x), Mathf.Min(total.y, area.y), Mathf.Max(total.z, area.z), Mathf.Max(total.w, area.w))
+                    : area;
+            }
+            return total;
         }
 
         private static Vector4 MeasurePaint(Texture2D mask)
@@ -823,16 +839,46 @@ namespace FogSimulation
             return new Vector4((minX - 1f) / width, (minY - 1f) / height, (maxX + 2f) / width, (maxY + 2f) / height);
         }
 
+        private int HashAreas()
+        {
+            int hash = 17;
+            hash = hash * 31 + Settings.fogFloorY.GetHashCode();
+            hash = hash * 31 + Settings.fogHeight.GetHashCode();
+            hash = hash * 31 + (Settings.UsesAreas ? _activeZoneCount + 1 : 0);
+            hash = hash * 31 + Settings.zoneBlendDistance.GetHashCode();
+            hash = hash * 31 + (_useTint ? 1 : 0);
+            if (Settings.enablePaintMask)
+            {
+                hash = hash * 31 + HashPaint(Settings);
+                hash = hash * 31 + (_paintIsArea ? 1 : 0);
+                hash = hash * 31 + Settings.paintWorldMin.GetHashCode();
+                hash = hash * 31 + Settings.paintWorldMax.GetHashCode();
+                hash = hash * 31 + Settings.paintColorSoftness.GetHashCode();
+                hash = hash * 31 + (Settings.smoothPaintEdges ? Settings.paintSmoothRadius.GetHashCode() : 1);
+            }
+            int segments = 0;
+            for (int i = 0; i < _activeZoneCount; i++)
+            {
+                hash = hash * 31 + _zoneShape[i].GetHashCode();
+                hash = hash * 31 + _zoneExtent[i].GetHashCode();
+                hash = hash * 31 + _zoneHeights[i].GetHashCode();
+                hash = hash * 31 + _zoneTint[i].GetHashCode();
+                if (_zoneExtent[i].z > 2.5f)
+                    segments = Mathf.Max(segments, (int)(_zoneExtent[i].x + _zoneExtent[i].y + 0.5f));
+            }
+            for (int i = 0; i < segments; i++)
+                hash = hash * 31 + _zoneSegments[i].GetHashCode();
+            return hash;
+        }
+
         private int HashZoneInputs()
         {
             Vector2 windDir = ResolveGlobalWind(out float windSpeed);
-            int hash = 17;
+            int hash = _areaHash;
             hash = hash * 31 + _activeWorldMin.GetHashCode();
             hash = hash * 31 + _activeWorldMax.GetHashCode();
             hash = hash * 31 + windDir.GetHashCode();
             hash = hash * 31 + windSpeed.GetHashCode();
-            hash = hash * 31 + Settings.fogFloorY.GetHashCode();
-            hash = hash * 31 + Settings.fogHeight.GetHashCode();
             hash = hash * 31 + (Settings.WallsActive ? s_WallMapVersion + 1 : 0);
             hash = hash * 31 + (Settings.WallsActive ? Settings.wallMapAsset.GetInstanceID() : 0);
             hash = hash * 31 + (WallsRunning ? 1 : 0);
@@ -843,28 +889,8 @@ namespace FogSimulation
                 hash = hash * 31 + _movingWallSize[i].GetHashCode();
                 hash = hash * 31 + _movingWallMotion[i].GetHashCode();
             }
-            hash = hash * 31 + (Settings.useZones ? _activeZoneCount + 1 : 0);
-            hash = hash * 31 + Settings.zoneBlendDistance.GetHashCode();
-            if (_paintIsArea)
-            {
-                hash = hash * 31 + s_PaintVersion;
-                hash = hash * 31 + Settings.paintMaskAsset.GetInstanceID();
-                hash = hash * 31 + Settings.paintWorldMin.GetHashCode();
-                hash = hash * 31 + Settings.paintWorldMax.GetHashCode();
-                hash = hash * 31 + (Settings.smoothPaintEdges ? Settings.paintSmoothRadius.GetHashCode() : 1);
-            }
-            int segments = 0;
             for (int i = 0; i < _activeZoneCount; i++)
-            {
-                hash = hash * 31 + _zoneShape[i].GetHashCode();
-                hash = hash * 31 + _zoneExtent[i].GetHashCode();
-                hash = hash * 31 + _zoneHeights[i].GetHashCode();
                 hash = hash * 31 + _zoneWind[i].GetHashCode();
-                if (_zoneExtent[i].z > 2.5f)
-                    segments = Mathf.Max(segments, (int)(_zoneExtent[i].x + _zoneExtent[i].y + 0.5f));
-            }
-            for (int i = 0; i < segments; i++)
-                hash = hash * 31 + _zoneSegments[i].GetHashCode();
 
             for (int i = 0; i < _obstacleCount; i++)
                 hash = hash * 31 + _obstaclePos[i].GetHashCode();
@@ -873,7 +899,7 @@ namespace FogSimulation
 
         private void UpdateShapeFarWindow(Camera cam)
         {
-            if (Settings.useZones)
+            if (Settings.UsesAreas)
             {
                 UpdateZoneFarWindow(cam);
                 _shapeFarMin = _zoneFarMin;
@@ -900,7 +926,7 @@ namespace FogSimulation
         private void UpdateZoneFarWindow(Camera cam)
         {
             const float snap = 8f;
-            float view = Mathf.Max(Settings.zoneViewDistance, 20f) + snap;
+            float view = Mathf.Max(Settings.viewDistance, 20f) + snap;
             Vector3 camPos = cam.transform.position;
             float camX = Mathf.Round(camPos.x / snap) * snap;
             float camZ = Mathf.Round(camPos.z / snap) * snap;
@@ -1076,15 +1102,12 @@ namespace FogSimulation
         private void ApplySimulationUniforms(Vector2 areaSize, float dt)
         {
             Vector2 windDir = ResolveGlobalWind(out float windSpeed);
-            _material.SetFloat(s_TimeFog, Time.time);
             _material.SetVector(s_WindDir, windDir);
             _material.SetFloat(s_WindSpeed, windSpeed);
             _material.SetFloat(s_RecoveryRate, Settings.trailRecoveryRate);
             _material.SetFloat(s_NoiseScale, Settings.noiseScale);
-            _material.SetFloat(s_NoiseScale2, Settings.noiseScale * 2.3f);
             _material.SetFloat(s_NoiseTiling, Settings.noiseTiling);
             _material.SetFloat(s_NoiseDistortion, Settings.noiseDistortion);
-            _material.SetFloat(s_CurlEps, 0.01f);
             _material.SetFloat(s_DeltaTime, dt);
             _material.SetVector(s_SimDeltaUV, _simDeltaUV);
             _material.SetFloat(s_FogDensityGlobal, Settings.fogDensity * DensityMultiplier);
@@ -1114,19 +1137,22 @@ namespace FogSimulation
 
         private void ApplyAreaMaskUniforms()
         {
-            _material.SetFloat(s_UseZones, Settings.useZones ? 1f : 0f);
+            _material.SetFloat(s_UseZones, Settings.UsesAreas ? 1f : 0f);
             _material.SetInt(s_ZoneCount, _activeZoneCount);
             _material.SetInt(s_AreaCount, _areaCount);
             _material.SetFloat(s_PaintZone, _paintIsArea ? 1f : 0f);
             _material.SetFloat(s_ZoneBlend, Settings.zoneBlendDistance);
-            _material.SetFloat(s_PaintBlend, Settings.useZones ? (Settings.paintBlend == FogPaintBlend.Merge ? 1f : Settings.paintBlend == FogPaintBlend.CutFromZones ? 2f : 0f) : 0f);
+            _material.SetFloat(s_PaintBlend, Settings.PaintAddsFog ? 1f : Settings.paintBlend == FogPaintBlend.CutFromZones ? 2f : 0f);
             _material.SetFloat(s_ZonesMinY, _zonesMinY);
             _material.SetFloat(s_ZonesMaxY, _zonesMaxY);
-            _material.SetFloat(s_ZoneViewDistance, Mathf.Max(Settings.zoneViewDistance, 20f));
+            _material.SetFloat(s_ZoneViewDistance, Mathf.Max(Settings.viewDistance, 20f));
             _material.SetVectorArray(s_ZoneShape, _zoneShape);
             _material.SetVectorArray(s_ZoneExtent, _zoneExtent);
             _material.SetVectorArray(s_ZoneHeights, _zoneHeights);
             _material.SetVectorArray(s_ZoneWind, _zoneWind);
+            _material.SetVectorArray(s_ZoneTint, _zoneTint);
+            _material.SetFloat(s_UseTint, _useTint ? 1f : 0f);
+            _material.SetFloat(s_PaintColorSoftness, Settings.paintColorSoftness);
             _material.SetVectorArray(s_ZoneSegments, _zoneSegments);
             _material.SetVectorArray(s_ZoneBoundsMin, _zoneBoundsMin);
             _material.SetVectorArray(s_ZoneBoundsMax, _zoneBoundsMax);
@@ -1138,9 +1164,8 @@ namespace FogSimulation
 
             if (paintActive)
             {
-                float invW = 1f / Mathf.Max(Settings.paintMaskAsset.width, 1);
-                float invH = 1f / Mathf.Max(Settings.paintMaskAsset.height, 1);
-                _material.SetVector(s_PaintTexelSize, new Vector4(invW, invH, 0f, 0f));
+                float texel = !IsLost(_paintMergeHandle) ? 1f / _paintMergeHandle.rt.width : 1f / 512f;
+                _material.SetVector(s_PaintTexelSize, new Vector4(texel, texel, 0f, 0f));
                 _material.SetFloat(s_PaintSmoothRadius, Settings.paintSmoothRadius);
             }
         }

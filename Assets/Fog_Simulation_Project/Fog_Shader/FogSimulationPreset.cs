@@ -8,6 +8,8 @@ namespace FogSimulation
         [TextArea(1, 3)]
         public string description;
 
+        public Texture2D thumbnail;
+
         public FogSimulationSettings settings = new FogSimulationSettings();
 
         public void ApplyTo(FogSimulationSettings target)
@@ -37,7 +39,7 @@ namespace FogSimulation
         {
             JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(src), dst);
             dst.noiseTexture = src.noiseTexture;
-            dst.paintMaskAsset = src.paintMaskAsset;
+            dst.PaintLayers = FogPaintLayer.CloneAll(src.PaintLayers);
             dst.reliefMapAsset = src.reliefMapAsset;
             dst.wallMapAsset = src.wallMapAsset;
             if (src.fogDensityCurve != null)

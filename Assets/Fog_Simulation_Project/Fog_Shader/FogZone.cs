@@ -59,7 +59,10 @@ namespace FogSimulation
         [Range(0f, 1f)]
         public float edgeSoftness = 0.25f;
 
-        public LayerMask layerMask = ~0;
+        public bool useCustomColor = false;
+
+        [ColorUsage(false, true)]
+        public Color customColor = new Color(0.55f, 0.85f, 0.6f, 1f);
 
         [Header("Wind")]
         public FogZoneWindMode windMode = FogZoneWindMode.Global;
@@ -122,11 +125,6 @@ namespace FogSimulation
                 Vector3 ext = GetWorldBounds().extents;
                 return Mathf.Max(Mathf.Min(ext.x, ext.z), 0.25f);
             }
-        }
-
-        public bool OverlapsHeight(float floorY, float topY)
-        {
-            return WorldMaxY >= floorY && WorldMinY <= topY;
         }
 
         public void GetYawCosSin(out float cosYaw, out float sinYaw)

@@ -92,7 +92,7 @@ namespace FogSimulation.Editor
             if (zone == null || zone.windMode == FogZoneWindMode.Global) return false;
             Bounds bounds = zone.GetWorldBounds();
             float reach = Mathf.Max(s.zoneBlendDistance, 0.5f);
-            if (s.PaintJoinsZones && FogSimulationPass.TryGetPaintedArea(s, out Vector4 paint)
+            if (s.PaintAddsFog && FogSimulationPass.TryGetPaintedArea(s, out Vector4 paint)
                 && bounds.min.x - reach < paint.z && bounds.max.x + reach > paint.x
                 && bounds.min.z - reach < paint.w && bounds.max.z + reach > paint.y) return true;
 

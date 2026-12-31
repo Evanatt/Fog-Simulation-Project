@@ -23,13 +23,11 @@ namespace FogSimulation
 
         public Texture DensityPreviewTexture => _pass?.DensityTexture;
         public Texture ZoneMapPreviewTexture => _pass?.ZoneMapTexture;
-        public Texture PaintMaskPreviewTexture => _pass?.PaintPreviewTexture;
         public Vector2 LastPlayerUV => _pass != null ? _pass.LastPlayerUV : Vector2.one * 0.5f;
         public float LastPlayerSpeed => _pass != null ? _pass.LastPlayerSpeed : 0f;
         public bool HasPlayer => _pass != null && _pass.PlayerTransform != null;
         public string PlayerName => _pass != null && _pass.PlayerTransform != null ? _pass.PlayerTransform.name : string.Empty;
         public int ActiveZoneCount => _pass != null ? _pass.ActiveZoneCount : 0;
-        public FogSimulationPass ActivePass => _pass;
         #endregion
 
         #region Lifecycle

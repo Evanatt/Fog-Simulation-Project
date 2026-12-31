@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace FogSimulation
 {
@@ -14,13 +16,17 @@ namespace FogSimulation
 
         #region Zones
         public bool useZones;
-        public float zoneViewDistance = 250f;
+        public float viewDistance = 500f;
         public float zoneBlendDistance = 2f;
         #endregion
 
         #region Paint
         public bool enablePaintMask;
-        public Texture2D paintMaskAsset;
+        [SerializeField, HideInInspector, FormerlySerializedAs("paintMaskAsset")]
+        private Texture2D singlePaintMask;
+        [SerializeField] private List<FogPaintLayer> paintLayers = new List<FogPaintLayer>();
+        public int activePaintLayer;
+        public float paintColorSoftness = 0.5f;
         public FogPaintBlend paintBlend = FogPaintBlend.Merge;
         public string paintTargetTag = "ground";
         public int paintResolution = 512;
@@ -63,10 +69,13 @@ namespace FogSimulation
             fogWorldMin = source.fogWorldMin;
             fogWorldMax = source.fogWorldMax;
             useZones = source.useZones;
-            zoneViewDistance = source.zoneViewDistance;
+            viewDistance = source.viewDistance;
             zoneBlendDistance = source.zoneBlendDistance;
             enablePaintMask = source.enablePaintMask;
-            paintMaskAsset = source.paintMaskAsset;
+            singlePaintMask = null;
+            paintLayers = FogPaintLayer.CloneAll(source.PaintLayers);
+            activePaintLayer = source.activePaintLayer;
+            paintColorSoftness = source.paintColorSoftness;
             paintBlend = source.paintBlend;
             paintTargetTag = source.paintTargetTag;
             paintResolution = source.paintResolution;
@@ -105,10 +114,13 @@ namespace FogSimulation
             target.fogWorldMin = fogWorldMin;
             target.fogWorldMax = fogWorldMax;
             target.useZones = useZones;
-            target.zoneViewDistance = zoneViewDistance;
+            target.viewDistance = viewDistance;
             target.zoneBlendDistance = zoneBlendDistance;
             target.enablePaintMask = enablePaintMask;
-            target.paintMaskAsset = paintMaskAsset;
+            paintLayers = FogPaintLayer.Upgrade(paintLayers, ref singlePaintMask);
+            target.PaintLayers = FogPaintLayer.CloneAll(paintLayers);
+            target.activePaintLayer = activePaintLayer;
+            target.paintColorSoftness = paintColorSoftness;
             target.paintBlend = paintBlend;
             target.paintTargetTag = paintTargetTag;
             target.paintResolution = paintResolution;
