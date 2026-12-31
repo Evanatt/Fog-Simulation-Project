@@ -21,6 +21,8 @@ namespace FogSimulation
 
         private RTHandle _zoneMapHandle;
         private RTHandle _zoneFarHandle;
+        private RTHandle _zoneIdHandle;
+        private RTHandle _zoneIdFarHandle;
         private RTHandle _zoneFieldHandle;
         private RTHandle _paintSmoothHandle;
         private RTHandle _divergenceHandle;
@@ -53,6 +55,7 @@ namespace FogSimulation
         private Texture2D _lastPaintAsset;
         private float _lastPaintSmoothRadius = -1f;
         private static bool s_PaintSmoothDirty = true;
+        private static int s_PaintVersion;
         private static int s_WallMapVersion;
         #endregion
 
@@ -79,6 +82,7 @@ namespace FogSimulation
         public static void MarkPaintMaskDirty()
         {
             s_PaintSmoothDirty = true;
+            s_PaintVersion++;
         }
         #endregion
 
@@ -140,7 +144,7 @@ namespace FogSimulation
             bool reallocDens = _densityHandleA == null || _densityHandleA.rt == null || _densityHandleA.rt.width != densRes;
             bool reallocVel = _velocityHandleA == null || _velocityHandleA.rt == null || _velocityHandleA.rt.width != velRes;
             bool reallocZone = _zoneMapHandle == null || _zoneMapHandle.rt == null || _zoneMapHandle.rt.width != ZONE_MAP_RES;
-            bool reallocField = _zoneFieldHandle == null || _zoneFieldHandle.rt == null || _zoneFarHandle == null || _zoneFarHandle.rt == null || _shapeFarHandle == null || _shapeFarHandle.rt == null || _wallMergeHandle == null || _wallMergeHandle.rt == null || _wallClimbHandle == null || _wallClimbHandle.rt == null || _wallClimbBackHandle == null || _wallClimbBackHandle.rt == null || _splashCellHandle == null || _splashCellHandle.rt == null || _splashSkipHandle == null || _splashSkipHandle.rt == null;
+            bool reallocField = _zoneFieldHandle == null || _zoneFieldHandle.rt == null || _zoneFarHandle == null || _zoneFarHandle.rt == null || _zoneIdHandle == null || _zoneIdHandle.rt == null || _zoneIdFarHandle == null || _zoneIdFarHandle.rt == null || _shapeFarHandle == null || _shapeFarHandle.rt == null || _wallMergeHandle == null || _wallMergeHandle.rt == null || _wallClimbHandle == null || _wallClimbHandle.rt == null || _wallClimbBackHandle == null || _wallClimbBackHandle.rt == null || _splashCellHandle == null || _splashCellHandle.rt == null || _splashSkipHandle == null || _splashSkipHandle.rt == null;
 
             if (!reallocDens && !reallocVel && !reallocZone && !reallocField) return;
 
@@ -189,6 +193,11 @@ namespace FogSimulation
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneFieldHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneField");
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneFarHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogZoneFar");
+
+                var idDesc = new RenderTextureDescriptor(ZONE_MAP_RES, ZONE_MAP_RES, GraphicsFormat.R8_UNorm, GraphicsFormat.None)
+                { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneIdHandle, idDesc, FilterMode.Point, TextureWrapMode.Clamp, name: "FogZoneId");
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _zoneIdFarHandle, idDesc, FilterMode.Point, TextureWrapMode.Clamp, name: "FogZoneIdFar");
 
                 var farDesc = new RenderTextureDescriptor(SHAPE_FAR_RES, SHAPE_FAR_RES, GraphicsFormat.R8G8B8A8_UNorm, GraphicsFormat.None)
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
@@ -240,6 +249,10 @@ namespace FogSimulation
                 initCmd.SetRenderTarget(_zoneFieldHandle);
                 initCmd.ClearRenderTarget(false, true, new Color(0f, 0f, 100f, 0f));
                 initCmd.SetRenderTarget(_zoneFarHandle);
+                initCmd.ClearRenderTarget(false, true, Color.clear);
+                initCmd.SetRenderTarget(_zoneIdHandle);
+                initCmd.ClearRenderTarget(false, true, Color.clear);
+                initCmd.SetRenderTarget(_zoneIdFarHandle);
                 initCmd.ClearRenderTarget(false, true, Color.clear);
                 initCmd.SetRenderTarget(_wallClimbHandle);
                 initCmd.ClearRenderTarget(false, true, Color.clear);
@@ -314,6 +327,8 @@ namespace FogSimulation
             _upperHandleB?.Release();
             _zoneMapHandle?.Release();
             _zoneFarHandle?.Release();
+            _zoneIdHandle?.Release();
+            _zoneIdFarHandle?.Release();
             _zoneFieldHandle?.Release();
             _paintSmoothHandle?.Release();
             _divergenceHandle?.Release();
@@ -332,6 +347,8 @@ namespace FogSimulation
             _upperHandleA = _upperHandleB = null;
             _zoneMapHandle = null;
             _zoneFarHandle = null;
+            _zoneIdHandle = null;
+            _zoneIdFarHandle = null;
             _zoneFieldHandle = null;
             _paintSmoothHandle = null;
             _divergenceHandle = null;

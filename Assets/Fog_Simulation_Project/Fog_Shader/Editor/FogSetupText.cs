@@ -95,7 +95,7 @@ namespace FogSimulation.Editor
             { "Help", "Ayuda" },
             { "If something is wrong", "Si algo no funciona" },
             { "In Light Reaction, turn on React to Light.", "En Light Reaction, activa React to Light." },
-            { "In Presets, pick one and press Load.", "En Presets, elige uno y pulsa Load." },
+            { "In Look Presets, pick one and press Load.", "En Look Presets, elige uno y pulsa Load." },
             { "In Walls & Collisions, step 5, press Make Selected Object a Moving Wall.", "En Walls & Collisions, paso 5, pulsa Make Selected Object a Moving Wall." },
             { "In Walls & Collisions, turn on Collide with Walls.", "En Walls & Collisions, activa Collide with Walls." },
             { "In Walls Are, choose if your project marks walls by layer or by tag. If it does neither, keep On These Layers with every layer.", "En Walls Are, elige si tu proyecto marca las paredes por layer o por tag. Si no usa ninguno, deja On These Layers con todas las layers." },
@@ -174,7 +174,7 @@ namespace FogSimulation.Editor
             { "The scene has Fog Zones, but they are turned off.", "La escena tiene Fog Zones, pero están desactivadas." },
             { "There is painted fog.", "Hay niebla pintada." },
             { "To paint, press Enable Paint Mode and draw on objects with the ground tag in the Scene view.", "Para pintar, pulsa Enable Paint Mode y dibuja en la vista Scene sobre objetos con el tag ground." },
-            { "To place the fog: a Fog Zone or some paint. One of them is enough.", "Para ubicar la niebla: una Fog Zone o un poco de pintura. Con una de las dos alcanza." },
+            { "To place the fog: a Fog Zone or some paint. One of them is enough, and you can also use both.", "Para ubicar la niebla: una Fog Zone o un poco de pintura. Con una de las dos alcanza, y también puedes usar ambas." },
             { "Torches, lanterns and windows. Outdoors at night it stands out more than in full sun.", "Antorchas, faroles y ventanas. En exteriores se nota más de noche que a pleno sol." },
             { "Try these in order, from the least to the most visible.", "Prueba en este orden, del cambio que menos se nota al que más." },
             { "Turn It Off", "Desactivar" },
@@ -206,7 +206,22 @@ namespace FogSimulation.Editor
             { "{0} has no Collider, so landings and hits are less precise.", "{0} no tiene Collider, así que las caídas y los choques son menos precisos." },
             { "{0} is tagged \"{1}\".", "{0} tiene el tag \"{1}\"." },
             { "{0} moves the fog.", "{0} mueve la niebla." },
-            { "{0} steps left", "Faltan {0} pasos" }
+            { "{0} steps left", "Faltan {0} pasos" },
+            { "To try it, press Add Test Door next to its name, then press Play and E near the door.", "Para probarla, pulsa Add Test Door junto a su nombre, luego Play y la tecla E cerca de la puerta." },
+            { "Join zones and paint", "Combinar zonas y pintura" },
+            { "Zones can overlap each other and share the scene with painted fog.", "Las zonas se pueden superponer y compartir la escena con la niebla pintada." },
+            { "Large scenes that need clear areas and also details made by hand.", "Escenas grandes con áreas definidas y también detalles hechos a mano." },
+            { "In Paint Mask, With Fog Zones sets how they mix: merge both, keep the paint only inside the zones, or cut the zones with it.", "En Paint Mask, With Fog Zones define cómo se mezclan: unir ambas, dejar la pintura solo dentro de las zonas o recortar las zonas con ella." },
+            { "Raise Blend Distance if the height or density changes too sharply where they meet.", "Sube Blend Distance si la altura o la densidad cambian de golpe donde se unen." },
+            { "Turn on Paint Only in Zones and use the Density brush to thicken or thin parts of a zone without going past its edge.", "Activa Paint Only in Zones y usa el pincel Density para espesar o afinar partes de una zona sin pasar su borde." },
+            { "Keep every zone that touches other fog on the global wind. If one is not, Fog Zones shows a button to fix it.", "Deja con el viento global toda zona que toque otra niebla. Si alguna no lo usa, Fog Zones muestra un botón para corregirlo." },
+            { "Use different fog in each scene", "Usar niebla distinta en cada escena" },
+            { "Look Presets store how the fog looks. A Scene Profile stores where it is: zones, walls and paint.", "Los Look Presets guardan cómo se ve la niebla. Un Scene Profile guarda dónde está: zonas, paredes y pintura." },
+            { "Projects with more than one scene with fog.", "Proyectos con más de una escena con niebla." },
+            { "Set up the zones, walls and paint of the scene.", "Prepara las zonas, las paredes y la pintura de la escena." },
+            { "In This Scene, press Save New. The profile stays linked to the scene.", "En This Scene, pulsa Save New. El perfil queda vinculado a la escena." },
+            { "It updates when you save the scene, and loads with it in the Editor and in the build.", "Se actualiza al guardar la escena y se carga con ella en el Editor y en la build." },
+            { "Look Presets work in any scene and never change its zones, walls or paint.", "Los Look Presets sirven en cualquier escena y nunca cambian sus zonas, paredes ni pintura." }
         };
         #endregion
     }

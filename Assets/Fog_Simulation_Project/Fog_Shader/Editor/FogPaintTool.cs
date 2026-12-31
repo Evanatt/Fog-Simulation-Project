@@ -21,6 +21,7 @@ namespace FogSimulation.Editor
         public static float BrushHardness = 0.35f;
         public static float BrushDensity = 2f;
         public static bool ShowMaskOverlay = true;
+        public static bool LimitToZones;
         public static FogSimulationFeature TargetFeature;
 
         private static bool _isPainting;
@@ -38,6 +39,9 @@ namespace FogSimulation.Editor
         private static Color32[] _pixelCache;
         private static Texture2D _cachedTex;
         private static Vector2[] _smoothBuffer;
+        private static bool[] _zonePixels;
+        private static bool _zonesHaveFog;
+        private static bool _surfaceIsTagged;
         private static readonly RaycastHit[] s_HitBuffer = new RaycastHit[64];
         private static readonly int s_BrushControlHint = "FogPaintBrush".GetHashCode();
         #endregion
@@ -109,7 +113,7 @@ namespace FogSimulation.Editor
             int controlId = GUIUtility.GetControlID(s_BrushControlHint, FocusType.Passive);
             EventType type = e.GetTypeForControl(controlId);
 
-            Rect panel = new Rect(52f, 12f, 250f, Mode == FogPaintMode.Density ? 216f : 196f);
+            Rect panel = new Rect(52f, 12f, 250f, Mode == FogPaintMode.Density ? 236f : 216f);
             bool overPanel = panel.Contains(e.mousePosition);
 
             if (type == EventType.Layout)
@@ -194,7 +198,9 @@ namespace FogSimulation.Editor
             Undo.RegisterCompleteObjectUndo(s.paintMaskAsset, "Paint Fog Density");
             _strokeMode = mode;
             _isPainting = true;
-            _strokeAddsFog = MaskValueAt(s, _surfacePoint) < 0.05f;
+            _strokeAddsFog = MaskValueAt(s, _surfacePoint) < 0.05f && !(s.useZones && s.paintBlend == FogPaintBlend.CutFromZones);
+            _zonesHaveFog = s.PaintJoinsZones;
+            FindZonePixels(s);
             _hasLastPaintUV = false;
             ApplyStrokeAt(s, _surfacePoint);
         }
@@ -229,14 +235,17 @@ namespace FogSimulation.Editor
                 SetSurface(h.point, h.normal, h.collider.gameObject, matches);
             }
 
+            _surfaceIsTagged = _surfaceMatchesTag;
+            if (_hasSurface && LimitToZones && FogZoneActions.AnyContains(_surfacePoint)) _surfaceMatchesTag = true;
             if (_hasSurface && _surfaceMatchesTag) return;
 
             GameObject picked = HandleUtility.PickGameObject(mousePos, false);
             if (picked == null) return;
             bool pickedMatches = !filterByTag || MatchesTagInHierarchy(picked, targetTag);
             if (_hasSurface && !pickedMatches) return;
-            if (HandleUtility.PlaceObject(mousePos, out Vector3 point, out Vector3 normal))
-                SetSurface(point, normal, picked, pickedMatches);
+            if (!HandleUtility.PlaceObject(mousePos, out Vector3 point, out Vector3 normal)) return;
+            _surfaceIsTagged = pickedMatches;
+            SetSurface(point, normal, picked, pickedMatches || (LimitToZones && FogZoneActions.AnyContains(point)));
         }
 
         private static void SetSurface(Vector3 point, Vector3 normal, GameObject go, bool matches)
@@ -279,7 +288,7 @@ namespace FogSimulation.Editor
             Handles.DrawLine(_surfacePoint, _surfacePoint + _surfaceNormal * Mathf.Max(BrushSizeMeters * 0.25f, 0.5f));
 
             if (!_surfaceMatchesTag && _surfaceObject != null)
-                Handles.Label(_surfacePoint, $"  \"{_surfaceObject.name}\" is not tagged");
+                Handles.Label(_surfacePoint, LimitToZones ? "  Outside the Fog Zones" : $"  \"{_surfaceObject.name}\" is not tagged");
         }
 
         private static void DrawPanel(Rect rect, FogSimulationSettings s, FogPaintMode activeMode)
@@ -309,6 +318,7 @@ namespace FogSimulation.Editor
                 BrushDensity = EditorGUILayout.Slider("Density x", BrushDensity, 0f, MaxDensity);
             EditorGUIUtility.labelWidth = labelWidth;
             ShowMaskOverlay = GUILayout.Toggle(ShowMaskOverlay, "Show painted mask");
+            LimitToZones = GUILayout.Toggle(LimitToZones, "Only inside Fog Zones");
 
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -323,8 +333,8 @@ namespace FogSimulation.Editor
             }
 
             string tag = string.IsNullOrWhiteSpace(s.paintTargetTag) ? "any" : s.paintTargetTag;
-            bool needsTag = _surfaceObject != null && !_surfaceMatchesTag;
-            string status = needsTag ? $"Tag \"{_surfaceObject.name}\" as \"{tag}\"" : $"Painting on: {tag}";
+            bool needsTag = _surfaceObject != null && !_surfaceIsTagged && !LimitToZones;
+            string status = needsTag ? $"Tag \"{_surfaceObject.name}\" as \"{tag}\"" : LimitToZones ? "Painting on: Fog Zones" : $"Painting on: {tag}";
             using (new EditorGUI.DisabledScope(!needsTag))
             {
                 if (GUILayout.Button(status, EditorStyles.miniButton))
@@ -356,6 +366,7 @@ namespace FogSimulation.Editor
             go.tag = tagName;
             EditorUtility.SetDirty(go);
             _surfaceMatchesTag = true;
+            _surfaceIsTagged = true;
             FogPaintOverlay.Invalidate();
         }
         #endregion
@@ -426,6 +437,38 @@ namespace FogSimulation.Editor
             FogPaintOverlay.InvalidateColors();
         }
 
+        private static void FindZonePixels(FogSimulationSettings s)
+        {
+            Texture2D tex = s.paintMaskAsset;
+            int w = tex.width;
+            int h = tex.height;
+            if (_zonePixels == null || _zonePixels.Length != w * h) _zonePixels = new bool[w * h];
+            else System.Array.Clear(_zonePixels, 0, _zonePixels.Length);
+
+            Vector2 range = Vector2.Max(s.paintWorldMax - s.paintWorldMin, new Vector2(1f, 1f));
+            for (int i = 0; i < FogZone.Active.Count; i++)
+            {
+                FogZone zone = FogZone.Active[i];
+                if (zone == null) continue;
+                Bounds b = zone.GetWorldBounds();
+                int minX = Mathf.Max(Mathf.FloorToInt((b.min.x - s.paintWorldMin.x) / range.x * w), 0);
+                int maxX = Mathf.Min(Mathf.CeilToInt((b.max.x - s.paintWorldMin.x) / range.x * w), w - 1);
+                int minY = Mathf.Max(Mathf.FloorToInt((b.min.z - s.paintWorldMin.y) / range.y * h), 0);
+                int maxY = Mathf.Min(Mathf.CeilToInt((b.max.z - s.paintWorldMin.y) / range.y * h), h - 1);
+                for (int y = minY; y <= maxY; y++)
+                {
+                    for (int x = minX; x <= maxX; x++)
+                    {
+                        if (_zonePixels[y * w + x]) continue;
+                        var world = new Vector2(
+                            s.paintWorldMin.x + (x + 0.5f) / w * range.x,
+                            s.paintWorldMin.y + (y + 0.5f) / h * range.y);
+                        _zonePixels[y * w + x] = zone.ContainsXZ(world);
+                    }
+                }
+            }
+        }
+
         private static float Approach(float current, float target, float strength)
         {
             float next = Mathf.Lerp(current, target, strength);
@@ -491,6 +534,8 @@ namespace FogSimulation.Editor
                     float strength = falloff * opacity * 0.35f;
 
                     int idx = y * w + x;
+                    bool inZone = _zonePixels != null && _zonePixels.Length == _pixelCache.Length && _zonePixels[idx];
+                    if (LimitToZones && !inZone) continue;
                     float mask = _pixelCache[idx].r / 255f;
                     float density = _pixelCache[idx].a / 255f;
 
@@ -506,7 +551,7 @@ namespace FogSimulation.Editor
                     else if (_strokeMode == FogPaintMode.Density)
                     {
                         density = Approach(density, target, strength);
-                        if (_strokeAddsFog) mask = Mathf.Lerp(mask, 1f, strength);
+                        if (_strokeAddsFog && !(inZone && _zonesHaveFog)) mask = Mathf.Lerp(mask, 1f, strength);
                     }
                     else
                     {
@@ -602,10 +647,71 @@ namespace FogSimulation.Editor
             Bounds total = FogZone.Active[0].GetWorldBounds();
             for (int i = 1; i < FogZone.Active.Count; i++)
                 total.Encapsulate(FogZone.Active[i].GetWorldBounds());
-            s.paintWorldMin = new Vector2(total.min.x - 5f, total.min.z - 5f);
-            s.paintWorldMax = new Vector2(total.max.x + 5f, total.max.z + 5f);
-            FogPaintOverlay.Invalidate();
+            MovePaintArea(s, new Vector2(total.min.x - 5f, total.min.z - 5f), new Vector2(total.max.x + 5f, total.max.z + 5f));
             return true;
+        }
+
+        public static void GrowPaintAreaToZones(FogSimulationSettings s)
+        {
+            Vector2 min = s.paintWorldMin;
+            Vector2 max = s.paintWorldMax;
+            for (int i = 0; i < FogZone.Active.Count; i++)
+            {
+                if (FogZone.Active[i] == null) continue;
+                Bounds b = FogZone.Active[i].GetWorldBounds();
+                min = Vector2.Min(min, new Vector2(b.min.x - 1f, b.min.z - 1f));
+                max = Vector2.Max(max, new Vector2(b.max.x + 1f, b.max.z + 1f));
+            }
+            MovePaintArea(s, min, max);
+        }
+
+        public static void MovePaintArea(FogSimulationSettings s, Vector2 min, Vector2 max)
+        {
+            Vector2 oldMin = s.paintWorldMin;
+            Vector2 oldSize = Vector2.Max(s.paintWorldMax - oldMin, new Vector2(1f, 1f));
+            s.paintWorldMin = min;
+            s.paintWorldMax = max;
+            Texture2D tex = s.paintMaskAsset;
+            if (tex != null && (oldMin != min || oldSize != max - min))
+            {
+                EnsurePixelCache(tex);
+                Undo.RegisterCompleteObjectUndo(tex, "Move Fog Paint Area");
+                int w = tex.width;
+                int h = tex.height;
+                Vector2 size = max - min;
+                var moved = new Color32[w * h];
+                var empty = new Color32(0, 0, 0, NeutralDensity);
+                for (int y = 0; y < h; y++)
+                {
+                    float v = (min.y + (y + 0.5f) / h * size.y - oldMin.y) / oldSize.y;
+                    for (int x = 0; x < w; x++)
+                    {
+                        float u = (min.x + (x + 0.5f) / w * size.x - oldMin.x) / oldSize.x;
+                        moved[y * w + x] = u < 0f || u > 1f || v < 0f || v > 1f ? empty : SamplePixels(u * w - 0.5f, v * h - 0.5f, w, h);
+                    }
+                }
+                _pixelCache = moved;
+                tex.SetPixels32(moved);
+                tex.Apply(false, false);
+                EditorUtility.SetDirty(tex);
+                AssetDatabase.SaveAssetIfDirty(tex);
+                FogSimulationPass.MarkPaintMaskDirty();
+            }
+            FogPaintOverlay.Invalidate();
+            SceneView.RepaintAll();
+        }
+
+        private static Color32 SamplePixels(float x, float y, int w, int h)
+        {
+            int x0 = Mathf.Clamp(Mathf.FloorToInt(x), 0, w - 1);
+            int y0 = Mathf.Clamp(Mathf.FloorToInt(y), 0, h - 1);
+            int x1 = Mathf.Min(x0 + 1, w - 1);
+            int y1 = Mathf.Min(y0 + 1, h - 1);
+            float fx = Mathf.Clamp01(x - x0);
+            float fy = Mathf.Clamp01(y - y0);
+            Color32 low = Color32.Lerp(_pixelCache[y0 * w + x0], _pixelCache[y0 * w + x1], fx);
+            Color32 high = Color32.Lerp(_pixelCache[y1 * w + x0], _pixelCache[y1 * w + x1], fx);
+            return Color32.Lerp(low, high, fy);
         }
 
         public static void FitPaintBoundsToTargets(FogSimulationSettings s)

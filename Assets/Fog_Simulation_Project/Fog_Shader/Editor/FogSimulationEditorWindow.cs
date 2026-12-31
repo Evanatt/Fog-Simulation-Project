@@ -12,6 +12,10 @@ namespace FogSimulation.Editor
         #region State
         private Vector2 _scroll;
         private bool _showPresets = true;
+        private bool _goToScene;
+        private string _newProfileName = string.Empty;
+        private string _profileSceneName;
+        private bool _profileOwnMaps = true;
         private bool _showZones = true;
         private bool _showPaint = false;
         private bool _showWalls = true;
@@ -52,7 +56,9 @@ namespace FogSimulation.Editor
         public static void OpenPaint()
         {
             Open();
-            GetWindow<FogSimulationEditorWindow>()._showPaint = true;
+            var window = GetWindow<FogSimulationEditorWindow>();
+            window._showPaint = true;
+            window._goToScene = true;
         }
 
         private void OnEnable()
@@ -90,29 +96,9 @@ namespace FogSimulation.Editor
 
             DrawTopToggles(feature, s);
 
-            DrawSection("Presets", ref _showPresets, () =>
+            DrawSection("Look Presets", ref _showPresets, () =>
             {
                 DrawPresetsSection(feature, s);
-            }, feature);
-
-            DrawSection("Fog Zones", ref _showZones, () =>
-            {
-                DrawZonesSection(feature, s);
-            }, feature);
-
-            DrawSection("Walls & Collisions", ref _showWalls, () =>
-            {
-                DrawWallsSection(feature, s);
-            }, feature);
-
-            DrawSection("Light Reaction", ref _showLight, () =>
-            {
-                DrawLightSection(s);
-            }, feature);
-
-            DrawSection("Paint Mask", ref _showPaint, () =>
-            {
-                DrawPaintControls(feature, s);
             }, feature);
 
             DrawSection("Simulation", ref _showSimulation, () =>
@@ -149,6 +135,11 @@ namespace FogSimulation.Editor
                 s.windowFadeContrast = EditorGUILayout.Slider("Window Fade Contrast", s.windowFadeContrast, 0.1f, 10f);
                 s.fogSoftEdge = EditorGUILayout.Slider("Soft Edge", s.fogSoftEdge, 0.05f, 1f);
                 s.wakeRimStrength = EditorGUILayout.Slider("Wake Rim Pileup", s.wakeRimStrength, 0f, 2f);
+            }, feature);
+
+            DrawSection("Light Reaction", ref _showLight, () =>
+            {
+                DrawLightSection(s);
             }, feature);
 
             DrawSection("Height Fog", ref _showHeight, () =>
@@ -261,7 +252,35 @@ namespace FogSimulation.Editor
             if (GUILayout.Button("Open Quick Setup and Guide"))
                 FogSetupWindow.Open();
 
+            EditorGUILayout.Space(14);
+            Rect sceneStart = EditorGUILayout.GetControlRect(false, 1f);
+            EditorGUI.DrawRect(sceneStart, new Color(0.5f, 0.5f, 0.5f, 0.5f));
+            EditorGUILayout.LabelField("This Scene", _headerStyle);
+            EditorGUILayout.LabelField("Zones, walls and paint belong to each scene, so presets do not change them.", EditorStyles.wordWrappedMiniLabel);
+            DrawSceneProfile(feature);
+
+            DrawSection("Fog Zones", ref _showZones, () =>
+            {
+                DrawZonesSection(feature, s);
+            }, feature);
+
+            DrawSection("Walls & Collisions", ref _showWalls, () =>
+            {
+                DrawWallsSection(feature, s);
+            }, feature);
+
+            DrawSection("Paint Mask", ref _showPaint, () =>
+            {
+                DrawPaintControls(feature, s);
+            }, feature);
+
             EditorGUILayout.EndScrollView();
+            if (_goToScene && Event.current.type == EventType.Repaint)
+            {
+                _scroll.y = sceneStart.y;
+                _goToScene = false;
+                Repaint();
+            }
 
             if (GUI.changed && feature != null)
                 EditorUtility.SetDirty(feature);
@@ -282,6 +301,8 @@ namespace FogSimulation.Editor
                 }
 
                 GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Go to This Scene", EditorStyles.miniButton, GUILayout.Width(110)))
+                    _goToScene = true;
 
                 bool newPaint = GUILayout.Toggle(FogPaintTool.Enabled, "Enable Paint Mode", EditorStyles.miniButton, GUILayout.Width(140));
                 if (newPaint != FogPaintTool.Enabled)
@@ -311,19 +332,43 @@ namespace FogSimulation.Editor
         #region Fase1Sections
         private void DrawZonesSection(FogSimulationFeature feature, FogSimulationSettings s)
         {
-            s.useZones = EditorGUILayout.Toggle("Use Fog Zones", s.useZones);
+            bool useZones = EditorGUILayout.Toggle(new GUIContent("Use Fog Zones", "Turning this off also turns off the zone objects in the scene. Turning it on brings back the ones it turned off."), s.useZones);
+            if (useZones != s.useZones)
+            {
+                FogZoneActions.SetEnabled(feature, useZones);
+                GUIUtility.ExitGUI();
+            }
+
+            int paused = FogZoneActions.PausedCount;
             s.zoneViewDistance = EditorGUILayout.Slider("Zone View Distance (m)", s.zoneViewDistance, 20f, 1000f);
+            s.zoneBlendDistance = EditorGUILayout.Slider(new GUIContent("Blend Distance (m)", "Where zones or painted fog overlap, their height and density change gradually over this distance."), s.zoneBlendDistance, 0f, 10f);
+            if (!s.useZones && paused > 0)
+                EditorGUILayout.HelpBox($"{paused} zone objects are off. They come back when you turn on Use Fog Zones.", MessageType.None);
             if (!s.useZones && FogZone.Active.Count > 0)
-                EditorGUILayout.HelpBox("The scene has zones but Use Fog Zones is off.", MessageType.Warning);
+            {
+                EditorGUILayout.HelpBox("Use Fog Zones is off, but some zone objects are still on. They have no effect.", MessageType.Warning);
+                if (GUILayout.Button("Turn Off Zone Objects")) FogZoneActions.SetEnabled(feature, false);
+            }
+            if (s.useZones && paused > 0)
+            {
+                EditorGUILayout.HelpBox($"{paused} zone objects are still off in this scene.", MessageType.Warning);
+                if (GUILayout.Button("Turn On Zone Objects")) FogZoneActions.SetEnabled(feature, true);
+            }
+
+            int mixedWind = s.useZones ? FogZoneActions.CountMixedWind(s) : 0;
+            if (mixedWind > 0)
+            {
+                EditorGUILayout.HelpBox($"{mixedWind} zones touch other fog but do not use the global wind, so the join will be visible.", MessageType.Warning);
+                if (GUILayout.Button("Use Global Wind Where Fog Joins")) FogZoneActions.UseGlobalWind(s);
+            }
 
             using (new EditorGUILayout.HorizontalScope())
             {
                 _newZoneShape = (FogZoneShape)EditorGUILayout.EnumPopup(_newZoneShape);
                 if (GUILayout.Button("Add Fog Zone"))
                 {
+                    if (!s.useZones) FogZoneActions.SetEnabled(feature, true);
                     AddFogZoneToScene(s, _newZoneShape);
-                    s.useZones = true;
-                    EditorUtility.SetDirty(feature);
                 }
                 if (GUILayout.Button("Select All", GUILayout.Width(80)) && FogZone.Active.Count > 0)
                 {
@@ -367,7 +412,89 @@ namespace FogSimulation.Editor
             if (s.useZones && feature.ZoneMapPreviewTexture != null)
             {
                 EditorGUILayout.Space(4);
-                DrawSmallPreview("Zone Map (R=Dens G=H B=ID A=Mask)", feature.ZoneMapPreviewTexture);
+                DrawSmallPreview("Zone Map (R=Density G=Top B=Base A=Mask)", feature.ZoneMapPreviewTexture);
+            }
+        }
+
+        private static readonly GUIContent[] s_PaintBlendLabels =
+        {
+            new GUIContent("Merge with Zones"), new GUIContent("Only Inside Zones"), new GUIContent("Cut Out of Zones")
+        };
+
+        private static void DrawPaintBlend(FogSimulationFeature feature, FogSimulationSettings s)
+        {
+            if (!s.useZones) return;
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                s.paintBlend = (FogPaintBlend)EditorGUILayout.Popup(
+                    new GUIContent("With Fog Zones", "How the paint and the Fog Zones share the scene."), (int)s.paintBlend, s_PaintBlendLabels);
+                string help = s.paintBlend == FogPaintBlend.Merge ? "There is fog in the zones and also where you paint. Painted density changes both."
+                    : s.paintBlend == FogPaintBlend.OnlyInsideZones ? "There is fog only where a zone and the paint overlap."
+                    : "The paint removes fog from the zones, for example to open a path.";
+                EditorGUILayout.LabelField(help, EditorStyles.wordWrappedMiniLabel);
+                if (s.paintBlend == FogPaintBlend.Merge)
+                    s.zoneBlendDistance = EditorGUILayout.Slider(new GUIContent("Blend Distance (m)", "Where the paint meets a zone, height and density change gradually over this distance."), s.zoneBlendDistance, 0f, 10f);
+
+                FogPaintTool.LimitToZones = EditorGUILayout.Toggle(new GUIContent("Paint Only in Zones", "The brush does not go past the edges of the Fog Zones. Useful to paint density inside them."), FogPaintTool.LimitToZones);
+                if (s.paintMaskAsset != null && !FogZoneActions.PaintCoversZones(s))
+                {
+                    EditorGUILayout.HelpBox("Part of a zone is outside the paint area, so the brush cannot reach it.", MessageType.Warning);
+                    if (GUILayout.Button("Grow Paint Area to Cover the Zones"))
+                    {
+                        Undo.RecordObject(feature, "Grow Fog Paint Area");
+                        FogPaintTool.GrowPaintAreaToZones(s);
+                        EditorUtility.SetDirty(feature);
+                        EditorApplication.delayCall += () => FogReliefBaker.BakeIfNeeded(feature);
+                    }
+                }
+            }
+        }
+
+        private void DrawSceneProfile(FogSimulationFeature feature)
+        {
+            FogController controller = FogSceneProfiles.FindController(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
+            FogSceneProfile current = controller != null ? controller.sceneProfile : null;
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                var picked = (FogSceneProfile)EditorGUILayout.ObjectField(
+                    new GUIContent("Scene Profile", "Stores Fog Zones, walls and paint settings. It loads with the scene, also in the build."), current, typeof(FogSceneProfile), false);
+                if (picked != current)
+                {
+                    EditorApplication.delayCall += () =>
+                    {
+                        if (picked != null) FogSceneProfiles.Load(picked, feature);
+                        else FogSceneProfiles.Unlink();
+                        Repaint();
+                    };
+                }
+
+                if (current != null)
+                {
+                    EditorGUILayout.LabelField("This profile updates when you save the scene.", EditorStyles.wordWrappedMiniLabel);
+                    if (GUILayout.Button("Save Profile Now")) FogSceneProfiles.Save(current, feature);
+                }
+                else
+                {
+                    EditorGUILayout.LabelField("Without a profile, all your scenes share the same zones, walls and paint settings.", EditorStyles.wordWrappedMiniLabel);
+                }
+
+                string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+                if (_profileSceneName != sceneName)
+                {
+                    _profileSceneName = sceneName;
+                    _newProfileName = $"{sceneName}_Fog";
+                }
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    _newProfileName = EditorGUILayout.TextField("New Profile", _newProfileName);
+                    if (GUILayout.Button("Save New", GUILayout.Width(80)))
+                    {
+                        string profileName = _newProfileName;
+                        bool ownMaps = _profileOwnMaps;
+                        EditorApplication.delayCall += () => FogSceneProfiles.SaveNew(profileName, feature, ownMaps);
+                    }
+                }
+                _profileOwnMaps = EditorGUILayout.Toggle(new GUIContent("Copy Paint and Walls", "The new profile gets its own copy of the paint and the detected walls. If off, it shares them with the current one."), _profileOwnMaps);
             }
         }
 
@@ -382,6 +509,7 @@ namespace FogSimulation.Editor
                 if (paintToggle) s.enablePaintMask = true;
             }
 
+            DrawPaintBlend(feature, s);
             DrawFollowTerrain(feature, s);
 
             s.paintTargetTag = EditorGUILayout.TextField("Paint Target Tag", s.paintTargetTag);
@@ -446,7 +574,15 @@ namespace FogSimulation.Editor
             {
                 if (GUILayout.Button("Fit to Ground"))
                 {
+                    Undo.RecordObject(feature, "Fit Fog Paint Area");
+                    Vector2 oldMin = s.paintWorldMin;
+                    Vector2 oldMax = s.paintWorldMax;
                     FogPaintTool.FitPaintBoundsToTargets(s);
+                    Vector2 newMin = s.paintWorldMin;
+                    Vector2 newMax = s.paintWorldMax;
+                    s.paintWorldMin = oldMin;
+                    s.paintWorldMax = oldMax;
+                    FogPaintTool.MovePaintArea(s, newMin, newMax);
                     EditorUtility.SetDirty(feature);
                     EditorApplication.delayCall += () => FogReliefBaker.BakeIfNeeded(feature);
                 }
@@ -719,6 +855,7 @@ namespace FogSimulation.Editor
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         EditorGUILayout.LabelField(item.HasWallShape ? item.name : $"{item.name} (needs a Collider)");
+                        DrawTestDoor(item);
                         if (GUILayout.Button("Select", EditorStyles.miniButton, GUILayout.Width(56)))
                             Selection.activeGameObject = item.gameObject;
                     }
@@ -734,6 +871,52 @@ namespace FogSimulation.Editor
                     EditorGUILayout.LabelField("Select the part of the door that moves. It needs a Collider.", EditorStyles.wordWrappedMiniLabel);
             }
         }
+
+        private static void DrawTestDoor(FogCollider item)
+        {
+            System.Type doorType = TestDoorType;
+            if (doorType == null || Application.isPlaying) return;
+            Component door = item.GetComponent(doorType);
+            if (door == null)
+            {
+                if (GUILayout.Button(new GUIContent("Add Test Door", "Adds FogDemoDoor, a demo script that opens and closes this object in Play mode with E."), EditorStyles.miniButton, GUILayout.Width(100)))
+                {
+                    GameObject go = item.gameObject;
+                    EditorApplication.delayCall += () => AddTestDoor(go, doorType);
+                }
+            }
+            else if (GUILayout.Button(new GUIContent("Remove Test Door", "Removes FogDemoDoor. The object stays a Moving Wall."), EditorStyles.miniButton, GUILayout.Width(120)))
+            {
+                EditorApplication.delayCall += () => Undo.DestroyObjectImmediate(door);
+            }
+        }
+
+        private static void AddTestDoor(GameObject go, System.Type doorType)
+        {
+            Undo.AddComponent(go, doorType);
+            foreach (Transform part in go.GetComponentsInChildren<Transform>(true))
+            {
+                StaticEditorFlags flags = GameObjectUtility.GetStaticEditorFlags(part.gameObject);
+                if ((flags & StaticEditorFlags.BatchingStatic) == 0) continue;
+                Undo.RecordObject(part.gameObject, "Add Test Door");
+                GameObjectUtility.SetStaticEditorFlags(part.gameObject, flags & ~StaticEditorFlags.BatchingStatic);
+            }
+        }
+
+        private static System.Type TestDoorType
+        {
+            get
+            {
+                if (s_TestDoorSearched) return s_TestDoorType;
+                s_TestDoorSearched = true;
+                foreach (System.Type type in TypeCache.GetTypesDerivedFrom<MonoBehaviour>())
+                    if (type.Name == "FogDemoDoor") s_TestDoorType = type;
+                return s_TestDoorType;
+            }
+        }
+
+        private static System.Type s_TestDoorType;
+        private static bool s_TestDoorSearched;
 
         private static bool CanBeMovingWall(GameObject go)
         {

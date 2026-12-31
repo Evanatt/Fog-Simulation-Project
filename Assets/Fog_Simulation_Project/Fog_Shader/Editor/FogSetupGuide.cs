@@ -122,7 +122,7 @@ namespace FogSimulation.Editor
                 Steps = new[]
                 {
                     "Always: the fog in the renderer. It is one button and once per project.",
-                    "To place the fog: a Fog Zone or some paint. One of them is enough.",
+                    "To place the fog: a Fog Zone or some paint. One of them is enough, and you can also use both.",
                     "For the player to move it: a Fog Controller and an object tagged Player.",
                     "Walls, doors, light and Fog Colliders are extras. Add them only where the scene asks for them."
                 }
@@ -142,12 +142,38 @@ namespace FogSimulation.Editor
             },
             new Topic
             {
+                Title = "Join zones and paint",
+                Summary = "Zones can overlap each other and share the scene with painted fog.",
+                BestFor = "Large scenes that need clear areas and also details made by hand.",
+                Steps = new[]
+                {
+                    "In Paint Mask, With Fog Zones sets how they mix: merge both, keep the paint only inside the zones, or cut the zones with it.",
+                    "Raise Blend Distance if the height or density changes too sharply where they meet.",
+                    "Turn on Paint Only in Zones and use the Density brush to thicken or thin parts of a zone without going past its edge.",
+                    "Keep every zone that touches other fog on the global wind. If one is not, Fog Zones shows a button to fix it."
+                }
+            },
+            new Topic
+            {
+                Title = "Use different fog in each scene",
+                Summary = "Look Presets store how the fog looks. A Scene Profile stores where it is: zones, walls and paint.",
+                BestFor = "Projects with more than one scene with fog.",
+                Steps = new[]
+                {
+                    "Set up the zones, walls and paint of the scene.",
+                    "In This Scene, press Save New. The profile stays linked to the scene.",
+                    "It updates when you save the scene, and loads with it in the Editor and in the build.",
+                    "Look Presets work in any scene and never change its zones, walls or paint."
+                }
+            },
+            new Topic
+            {
                 Title = "Choose a look",
                 Summary = "Start from a preset and change what you need.",
                 BestFor = "Every scene.",
                 Steps = new[]
                 {
-                    "In Presets, pick one and press Load.",
+                    "In Look Presets, pick one and press Load.",
                     "Change the color, density and contrast in Fog Appearance.",
                     "Change how much the fog moves in Simulation and Wind.",
                     "Press Save New to keep your own look."
@@ -178,6 +204,7 @@ namespace FogSimulation.Editor
                 {
                     "Select the part of the door that moves. It needs a Collider.",
                     "In Walls & Collisions, step 5, press Make Selected Object a Moving Wall.",
+                    "To try it, press Add Test Door next to its name, then press Play and E near the door.",
                     "Move it with an animation, a script or physics. Turning the object off opens the way too."
                 }
             },

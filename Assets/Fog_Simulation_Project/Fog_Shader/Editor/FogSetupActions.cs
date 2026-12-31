@@ -402,6 +402,10 @@ namespace FogSimulation.Editor
             FogSimulationSettings s = feature.settings;
             if (s.useZones && FogZone.Active.Count > 0)
                 return new FogSetupResult(FogSetupState.Done, FogZone.Active.Count == 1 ? FogSetupText.T("1 Fog Zone in the scene.") : FogSetupText.T("{0} Fog Zones in the scene.", FogZone.Active.Count));
+            if (s.PaintJoinsZones && HasPaint(s.paintMaskAsset))
+                return new FogSetupResult(FogSetupState.Done, FogSetupText.T("Using the painted area."));
+            if (FogZoneActions.PausedCount > 0 && (s.useZones || !s.PaintActive))
+                return new FogSetupResult(FogSetupState.Missing, FogSetupText.T("The scene has Fog Zones, but they are turned off."), FogSetupText.T("Turn Them On"));
             if (s.useZones)
                 return new FogSetupResult(FogSetupState.Missing, FogSetupText.T("Fog Zones are on, but the scene has none, so there is no fog."), FogSetupText.T("Add Fog Zone"));
             if (s.enablePaintMask && s.paintMaskAsset != null)
@@ -415,10 +419,8 @@ namespace FogSimulation.Editor
         {
             FogSimulationFeature feature = Feature;
             if (feature == null) return;
+            FogZoneActions.SetEnabled(feature, true);
             if (FogZone.Active.Count == 0) CreateZone(feature.settings);
-            Undo.RecordObject(feature, "Use Fog Zones");
-            feature.settings.useZones = true;
-            EditorUtility.SetDirty(feature);
         }
 
         private static void CreateZone(FogSimulationSettings s)
@@ -495,7 +497,6 @@ namespace FogSimulation.Editor
             if (s.paintMaskAsset == null)
                 s.paintMaskAsset = FogPaintTool.CreatePaintMaskAsset(s, s.paintResolution, "FogPaintMask", 0f);
             s.enablePaintMask = true;
-            if (s.useZones && FogZone.Active.Count == 0) s.useZones = false;
             EditorUtility.SetDirty(feature);
             FogSimulationEditorWindow.OpenPaint();
             FogPaintTool.Mode = FogPaintMode.Add;

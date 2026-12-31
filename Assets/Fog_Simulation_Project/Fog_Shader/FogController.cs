@@ -13,25 +13,43 @@ namespace FogSimulation
 
         [Header("Collision Splat")]
         public float minImpactSpeed = 1.5f;
+
+        [Header("Scene")]
+        [Tooltip("Zones, walls and paint settings of this scene. They load with the scene.")]
+        public FogSceneProfile sceneProfile;
         #endregion
 
         #region StaticState
         public static Transform PlayerTransform { get; private set; }
+        public static FogSceneProfile LoadedProfile { get; private set; }
 
         private static bool s_HasPendingSplat;
         private static Vector3 s_PendingSplatPos;
         private static float s_PendingSplatStrength;
+        private bool _profileLoaded;
         #endregion
 
         #region Lifecycle
         private void OnEnable()
         {
+            _profileLoaded = false;
             ResolvePlayer();
+            LoadSceneProfile();
         }
 
         private void Update()
         {
             ResolvePlayer();
+            if (!_profileLoaded) LoadSceneProfile();
+        }
+
+        private void LoadSceneProfile()
+        {
+            if (!Application.isPlaying) return;
+            FogSimulationFeature feature = FogSimulationFeature.Instance;
+            if (feature == null) return;
+            _profileLoaded = true;
+            if (sceneProfile != null) UseProfile(sceneProfile);
         }
 
         private void ResolvePlayer()
@@ -80,6 +98,14 @@ namespace FogSimulation
             worldPos = Vector3.zero;
             strength = 0f;
             return false;
+        }
+
+        public static void UseProfile(FogSceneProfile profile)
+        {
+            FogSimulationFeature feature = FogSimulationFeature.Instance;
+            if (feature == null || profile == null) return;
+            profile.ApplyTo(feature.settings);
+            LoadedProfile = profile;
         }
 
         public static void SetEnabled(bool value)

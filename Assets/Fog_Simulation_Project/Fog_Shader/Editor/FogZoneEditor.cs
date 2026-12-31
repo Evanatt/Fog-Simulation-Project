@@ -17,9 +17,7 @@ namespace FogSimulation.Editor
                 EditorGUILayout.HelpBox("Use Fog Zones is off, so this zone will not show in Play mode.", MessageType.Warning);
                 if (GUILayout.Button("Turn On Fog Zones"))
                 {
-                    Undo.RecordObject(feature, "Turn On Fog Zones");
-                    feature.settings.useZones = true;
-                    EditorUtility.SetDirty(feature);
+                    FogZoneActions.SetEnabled(feature, true);
                 }
             }
             DrawZoneFields(zone, true);

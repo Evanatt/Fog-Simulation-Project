@@ -30,6 +30,13 @@ namespace FogSimulation
         Density = 3
     }
 
+    public enum FogPaintBlend
+    {
+        Merge = 0,
+        OnlyInsideZones = 1,
+        CutFromZones = 2
+    }
+
     [Serializable]
     public class FogSimulationSettings
     {
@@ -148,12 +155,16 @@ namespace FogSimulation
 
         [Range(20f, 1000f)]
         public float zoneViewDistance = 250f;
+
+        [Range(0f, 10f)]
+        public float zoneBlendDistance = 2f;
         #endregion
 
         #region PaintMask
         [Header("Paint Mask")]
         public bool enablePaintMask = false;
         public Texture2D paintMaskAsset;
+        public FogPaintBlend paintBlend = FogPaintBlend.Merge;
         public string paintTargetTag = "ground";
         public int paintResolution = 512;
         public Vector2 paintWorldMin = new Vector2(-50f, -50f);
@@ -179,6 +190,10 @@ namespace FogSimulation
 
         [HideInInspector]
         public float reliefMaxY;
+
+        public bool PaintActive => enablePaintMask && paintMaskAsset != null;
+
+        public bool PaintJoinsZones => useZones && PaintActive && paintBlend == FogPaintBlend.Merge;
 
         public bool ReliefActive => enablePaintMask && useTerrainFog && paintMaskAsset != null && reliefMapAsset != null;
         #endregion

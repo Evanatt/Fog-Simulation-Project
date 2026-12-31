@@ -50,6 +50,11 @@ namespace FogSimulation.Editor
                     min = Vector2.Min(min, new Vector2(b.min.x, b.min.z));
                     max = Vector2.Max(max, new Vector2(b.max.x, b.max.z));
                 }
+                if (s.PaintJoinsZones && FogSimulationPass.TryGetPaintedArea(s, out Vector4 painted))
+                {
+                    min = Vector2.Min(min, new Vector2(painted.x, painted.y));
+                    max = Vector2.Max(max, new Vector2(painted.z, painted.w));
+                }
                 if (min.x > max.x) return false;
                 min -= Vector2.one * AreaMargin;
                 max += Vector2.one * AreaMargin;
@@ -201,6 +206,10 @@ namespace FogSimulation.Editor
                 float floor = warped ? _settings.fogFloorY + zone.minHeight : zone.WorldMinY;
                 DetectTileForFloor(x0, x1, z0, z1, tile, floor, warped, zone, heights);
             }
+
+            if (!_settings.PaintJoinsZones || !FogSimulationPass.TryGetPaintedArea(_settings, out Vector4 painted)) return;
+            if (painted.x > tile.max.x || painted.z < tile.min.x || painted.y > tile.max.z || painted.w < tile.min.z) return;
+            DetectTileForFloor(x0, x1, z0, z1, tile, _settings.fogFloorY, _settings.ReliefActive, null, heights);
         }
 
         private static void DetectTileForFloor(int x0, int x1, int z0, int z1, Bounds tile, float floor, bool warped, FogZone zone, float[] heights)
