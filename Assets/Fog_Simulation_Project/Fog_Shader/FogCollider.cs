@@ -11,7 +11,8 @@ namespace FogSimulation
         Vortex = 2,
         Emitter = 3,
         Attractor = 4,
-        Jet = 5
+        Jet = 5,
+        MovingWall = 6
     }
 
     [ExecuteAlways]
@@ -118,6 +119,14 @@ namespace FogSimulation
         private bool _hasPrev;
         private Vector3 _velocity;
         private float _vortexPhase;
+        private Collider _wallCol;
+        private bool _wallSearched;
+        private Vector3 _wallCenter;
+        private Vector2 _wallAxis;
+        private Vector3 _wallMotion;
+        private bool _hasWallPose;
+        private const float MaxWallSpeed = 6f;
+        private const float WallMotionBlend = 20f;
         #endregion
 
         #region Lifecycle
@@ -127,7 +136,11 @@ namespace FogSimulation
                 Active.Add(this);
             _rb = GetComponentInParent<Rigidbody>();
             _col = GetComponent<Collider>();
+            _wallCol = null;
+            _wallSearched = false;
             _hasPrev = false;
+            _hasWallPose = false;
+            _wallMotion = Vector3.zero;
             _velocity = Vector3.zero;
         }
 
@@ -151,6 +164,10 @@ namespace FogSimulation
                 float turn = vortexStrength * Mathf.Pow(0.5f, vortexFalloff) / Mathf.Max(vortexRadius * 0.5f, 0.1f);
                 _vortexPhase = Mathf.Repeat(_vortexPhase + turn * dt, Mathf.PI * 2f);
             }
+            else if (type == FogColliderType.MovingWall)
+            {
+                TrackWallMotion(dt);
+            }
         }
 
         private void OnDisable()
@@ -166,7 +183,7 @@ namespace FogSimulation
             set => type = value ? FogColliderType.Solid : FogColliderType.Splat;
         }
 
-        public bool IsForce => type >= FogColliderType.Vortex;
+        public bool IsForce => type >= FogColliderType.Vortex && type <= FogColliderType.Jet;
 
         public Vector3 WorldPos
         {
@@ -257,6 +274,120 @@ namespace FogSimulation
         }
 
         public Vector3 WorldVel => _velocity;
+        #endregion
+
+        #region MovingWall
+        public Vector3 WallMotion => _wallMotion;
+
+        public bool HasWallShape => WallCollider != null;
+
+        private Collider WallCollider
+        {
+            get
+            {
+                if (_wallCol == null && (!_wallSearched || !Application.isPlaying))
+                {
+                    _wallCol = FindSolidCollider(gameObject);
+                    _wallSearched = true;
+                }
+                return _wallCol != null && _wallCol.enabled && _wallCol.gameObject.activeInHierarchy ? _wallCol : null;
+            }
+        }
+
+        public static Collider FindSolidCollider(GameObject root)
+        {
+            Collider[] all = root.GetComponentsInChildren<Collider>();
+            for (int i = 0; i < all.Length; i++)
+                if (!all[i].isTrigger && !(all[i] is TerrainCollider)) return all[i];
+            return null;
+        }
+
+        public bool GetWallBox(out Vector3 center, out Vector2 axis, out Vector3 half)
+        {
+            center = Vector3.zero;
+            axis = Vector2.right;
+            half = Vector3.zero;
+            Collider source = WallCollider;
+            if (source == null) return false;
+
+            Vector3 localCenter;
+            Vector3 localHalf;
+            if (source is BoxCollider box)
+            {
+                localCenter = box.center;
+                localHalf = box.size * 0.5f;
+            }
+            else if (source is MeshCollider mesh && mesh.sharedMesh != null)
+            {
+                Bounds local = mesh.sharedMesh.bounds;
+                localCenter = local.center;
+                localHalf = local.extents;
+            }
+            else
+            {
+                Bounds world = source.bounds;
+                center = world.center;
+                half = world.extents;
+                return true;
+            }
+
+            Transform space = source.transform;
+            center = space.TransformPoint(localCenter);
+            Vector3 x = space.TransformVector(new Vector3(localHalf.x, 0f, 0f));
+            Vector3 y = space.TransformVector(new Vector3(0f, localHalf.y, 0f));
+            Vector3 z = space.TransformVector(new Vector3(0f, 0f, localHalf.z));
+
+            Vector2 longest = Longer(Longer(Flat(x), Flat(y)), Flat(z));
+            axis = longest.sqrMagnitude > 1e-6f ? longest.normalized : Vector2.right;
+            Vector2 side = new Vector2(-axis.y, axis.x);
+            half = new Vector3(
+                Spread(x, y, z, axis),
+                Mathf.Abs(x.y) + Mathf.Abs(y.y) + Mathf.Abs(z.y),
+                Spread(x, y, z, side));
+            return true;
+        }
+
+        private void TrackWallMotion(float dt)
+        {
+            if (!GetWallBox(out Vector3 center, out Vector2 axis, out _))
+            {
+                _hasWallPose = false;
+                _wallMotion = Vector3.zero;
+                return;
+            }
+
+            Vector3 target = Vector3.zero;
+            if (_hasWallPose && dt > 1e-5f && Application.isPlaying)
+            {
+                float turn = axis.y * _wallAxis.x - axis.x * _wallAxis.y;
+                float along = Vector2.Dot(axis, _wallAxis);
+                float angle = Mathf.Abs(along) > 0.7f ? Mathf.Asin(Mathf.Clamp(turn * Mathf.Sign(along), -1f, 1f)) : 0f;
+                Vector2 move = new Vector2(center.x - _wallCenter.x, center.z - _wallCenter.z) / dt;
+                move = Vector2.ClampMagnitude(move, MaxWallSpeed);
+                target = new Vector3(move.x, move.y, Mathf.Clamp(-angle / dt, -MaxWallSpeed, MaxWallSpeed));
+            }
+
+            _wallCenter = center;
+            _wallAxis = axis;
+            _hasWallPose = true;
+            _wallMotion = Vector3.Lerp(_wallMotion, target, 1f - Mathf.Exp(-dt * WallMotionBlend));
+            if (!Application.isPlaying || (target == Vector3.zero && _wallMotion.sqrMagnitude < 0.01f)) _wallMotion = Vector3.zero;
+        }
+
+        private static Vector2 Flat(Vector3 v)
+        {
+            return new Vector2(v.x, v.z);
+        }
+
+        private static Vector2 Longer(Vector2 a, Vector2 b)
+        {
+            return b.sqrMagnitude > a.sqrMagnitude * 1.0001f ? b : a;
+        }
+
+        private static float Spread(Vector3 x, Vector3 y, Vector3 z, Vector2 direction)
+        {
+            return Mathf.Abs(Vector2.Dot(Flat(x), direction)) + Mathf.Abs(Vector2.Dot(Flat(y), direction)) + Mathf.Abs(Vector2.Dot(Flat(z), direction));
+        }
         #endregion
     }
 }

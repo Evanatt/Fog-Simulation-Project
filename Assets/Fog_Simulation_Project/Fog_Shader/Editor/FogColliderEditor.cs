@@ -85,6 +85,9 @@ namespace FogSimulation.Editor
                     if (HasVerticalJet())
                         EditorGUILayout.HelpBox("The blue axis points straight up or down, so the jet has no direction on the ground. Rotate the object.", MessageType.Warning);
                     break;
+                case FogColliderType.MovingWall:
+                    DrawMovingWall();
+                    break;
                 default:
                     Field("useColliderBounds", s_Bounds);
                     if (!serializedObject.FindProperty("useColliderBounds").boolValue)
@@ -95,6 +98,21 @@ namespace FogSimulation.Editor
             }
 
             serializedObject.ApplyModifiedProperties();
+        }
+
+        private void DrawMovingWall()
+        {
+            bool missing = false;
+            foreach (Object item in targets)
+                missing |= !((FogCollider)item).HasWallShape;
+            if (missing)
+                EditorGUILayout.HelpBox("Add a Collider that is not a trigger: its size is the size of the wall.", MessageType.Warning);
+
+            Field("strength", s_Strength);
+
+            FogSimulationFeature feature = FogSimulationFeature.Instance;
+            if (feature != null && !feature.settings.enableWalls)
+                EditorGUILayout.HelpBox("Collide with Walls is off, so this wall does nothing. Turn it on in Window > Fog Simulation > Walls & Collisions.", MessageType.Warning);
         }
 
         private void Field(string name, GUIContent label)
@@ -118,6 +136,7 @@ namespace FogSimulation.Editor
                 case FogColliderType.Vortex: return "Spins the fog around the object.";
                 case FogColliderType.Emitter: return "Creates fog. It only shows inside an area that has fog.";
                 case FogColliderType.Attractor: return "Pulls the fog in, or pushes it away with a negative strength.";
+                case FogColliderType.MovingWall: return "A wall that can move, such as a door or a gate. It blocks the fog where it stands and pushes it as it moves. Put this on the part that moves.";
                 default: return "Blows the fog along the blue axis of the object.";
             }
         }
@@ -129,6 +148,12 @@ namespace FogSimulation.Editor
         {
             Vector3 center = item.WorldPos;
             Handles.color = s_GizmoColor;
+
+            if (item.type == FogColliderType.MovingWall)
+            {
+                DrawWallBox(item);
+                return;
+            }
 
             if (item.type == FogColliderType.Jet)
             {
@@ -157,6 +182,17 @@ namespace FogSimulation.Editor
                     DrawArrow(center + spoke * radius * (side > 0f ? 0.45f : 0.85f), spoke * side, radius * 0.35f);
                 }
             }
+        }
+
+        private static void DrawWallBox(FogCollider item)
+        {
+            if (!item.GetWallBox(out Vector3 center, out Vector2 axis, out Vector3 half)) return;
+            Matrix4x4 previous = Handles.matrix;
+            Quaternion turn = Quaternion.LookRotation(new Vector3(-axis.y, 0f, axis.x), Vector3.up);
+            Handles.matrix = Matrix4x4.TRS(center, turn, Vector3.one);
+            Handles.color = new Color(1f, 0.62f, 0.18f, 1f);
+            Handles.DrawWireCube(Vector3.zero, half * 2f);
+            Handles.matrix = previous;
         }
 
         private static void DrawJet(FogCollider item, Vector3 center)

@@ -23,6 +23,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
             #include "FogForces.hlsl"
+            #include "FogWalls.hlsl"
 
             TEXTURE2D(_WallClimbTex);
             SAMPLER(sampler_WallClimbTex);
@@ -165,6 +166,7 @@ Shader "FogSimulation/FlatFogNS"
 
                 rim *= exp(-3.0 * dt);
                 float2 forced = FogApplyForceDensity(float2(density, rim), uv, worldRange, dt);
+                if (_WallDecode.w > 0.5) forced = FogSweepWalls(forced, uv, field, worldRange, dt);
                 density = forced.x;
                 rim = forced.y;
 
@@ -836,6 +838,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
             #include "FogForces.hlsl"
+            #include "FogWalls.hlsl"
 
             TEXTURE2D(_WallClimbTex);
             SAMPLER(sampler_WallClimbTex);
@@ -901,6 +904,15 @@ Shader "FogSimulation/FlatFogNS"
                 float dx = EddyStream(p + float2(e, 0.0)) - EddyStream(p - float2(e, 0.0));
                 float dy = EddyStream(p + float2(0.0, e)) - EddyStream(p - float2(0.0, e));
                 return float2(dy, -dx) / (2.0 * e);
+            }
+
+            float2 PushFromWalls(float2 vel, float2 uv, float2 worldRange, float dt)
+            {
+                float2 motion = FogSampleWallMotion(_FogWorldMin + uv * worldRange) / worldRange;
+                float speed = length(motion);
+                if (speed < 1e-6) return vel;
+                float2 direction = motion / speed;
+                return vel + direction * max(speed - dot(vel, direction), 0.0) * (1.0 - exp(-dt * 14.0));
             }
 
             float2 LiftAt(float2 uv)
@@ -970,6 +982,7 @@ Shader "FogSimulation/FlatFogNS"
                 }
 
                 vel = FogApplyForces(vel, uv, worldRange, dt);
+                if (_WallDecode.w > 0.5) vel = PushFromWalls(vel, uv, worldRange, dt);
 
                 float ob = IsObstacle(uv);
                 vel = lerp(vel, float2(0, 0), ob);
@@ -1087,6 +1100,7 @@ Shader "FogSimulation/FlatFogNS"
             #include "FogSimulation.hlsl"
             #include "FogZoneField.hlsl"
             #include "FogForces.hlsl"
+            #include "FogWalls.hlsl"
 
             TEXTURE2D(_VelocityBuffer);
             SAMPLER(sampler_VelocityBuffer);
@@ -1189,7 +1203,9 @@ Shader "FogSimulation/FlatFogNS"
 
                 float idle = 1.0 - smoothstep(0.02, 0.35, _PlayerSpeed);
                 density = lerp(density, 1.0, saturate(_RecoveryRate * _UpperRecoveryMul * (1.0 + idle * 3.0) * dt)) + 0.0005;
-                density = FogApplyForceDensity(float2(density, 0.0), uv, max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001)), dt).x;
+                float2 worldRange = max(_FogWorldMax - _FogWorldMin, float2(0.001, 0.001));
+                density = FogApplyForceDensity(float2(density, 0.0), uv, worldRange, dt).x;
+                if (_WallDecode.w > 0.5) density = FogSweepWalls(float2(density, 0.0), uv, field, worldRange, dt).x;
                 density = lerp(density, 1.0, StaticObstacle(uv));
                 return saturate(density);
             }
@@ -1670,7 +1686,7 @@ Shader "FogSimulation/FlatFogNS"
             SAMPLER(sampler_VelocityBuffer);
             TEXTURE2D(_WallClimbPrev);
             SAMPLER(sampler_WallClimbPrev);
-            float _WallClimbTime, _WallClimbDelta, _WallClimbStep, _WallClimbHeight, _WallClimbWidth;
+            float _WallClimbTime, _WallClimbDelta, _WallClimbStep, _WallClimbHeight, _WallClimbWidth, _WallImpactSpeed;
             float2 _WallClimbShift;
             float4 _SplatPos[MAX_SPLATS], _SplatVel[MAX_SPLATS];
             int _SplatCount;
@@ -1715,7 +1731,11 @@ Shader "FogSimulation/FlatFogNS"
                     if (closeness < 0.01) continue;
                     closeness *= OpenPath(spot + away * 0.15, source);
                     float2 velocity = _SplatVel[i].xy * range;
-                    force += closeness * _SplatVel[i].w * (max(-dot(velocity, away) - 0.3, 0.0) * 0.5 + length(velocity) * 0.06);
+                    float impact = max(-dot(velocity, away), 0.0);
+                    float speed = length(velocity);
+                    float hard = smoothstep(0.5, 1.0, impact / max(_WallImpactSpeed, 0.1));
+                    float fast = smoothstep(0.5, 1.0, speed / max(_WallImpactSpeed, 0.1));
+                    force += closeness * _SplatVel[i].w * (max(impact - 0.3, 0.0) * lerp(0.1, 0.5, hard) + speed * lerp(0.025, 0.045, fast));
                 }
 
                 float progress = 1.0 - (1.0 - _JumpWaveProgress) * (1.0 - _JumpWaveProgress);
@@ -1777,6 +1797,7 @@ Shader "FogSimulation/FlatFogNS"
                 float gust = ValueNoise(worldXZ * 0.6 + float2(_WallClimbTime * 0.7, -_WallClimbTime * 0.4));
                 float force = max(hit, 0.0) + max(stir - 0.45, 0.0) * 0.6 + max(-dot(windWorld, away) - 0.7, 0.0) * smoothstep(0.45, 0.8, gust) * 0.8;
                 force = max(force - 0.6, 0.0) * 1.6 * smoothstep(0.5, 0.65, slopeLength) * (1.0 - smoothstep(0.0, 0.12, max(state.y, around.y))) + DirectForce(surface, away, range);
+                if (_WallDecode.w > 0.5) force += max(dot(FogSampleWallMotion(surface), away) - 0.4, 0.0) * 0.3;
                 float spread = max(wall.x, 0.0) / (max(_WallClimbWidth, 0.1) * 0.8);
                 float target = saturate(force * lerp(1.0, 1.9, _WallBounce)) * exp(-spread * spread) * step(0.05, slopeLength);
                 target *= 0.75 + 0.5 * ValueNoise(worldXZ * 1.1 + float2(-_WallClimbTime * 0.5, _WallClimbTime * 0.35) + 7.3);
@@ -2035,6 +2056,61 @@ Shader "FogSimulation/FlatFogNS"
                     level *= CookieLevel(SAMPLE_TEXTURECUBE_LOD(_FogLightCookieCube, sampler_FogLightCookieCube, local, 0));
                 }
                 return float4(level, 0.0, 0.0, 0.0);
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "FogWallMerge"
+            ZWrite Off ZTest Always Cull Off Blend Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment WallMergeFrag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #define MAX_MOVING_WALLS 16
+
+            TEXTURE2D(_WallBaseTex);
+            SAMPLER(sampler_WallBaseTex);
+            float4 _WallBaseRect, _WallDecode;
+            float _UseWallBase;
+            float2 _BakeWorldMin, _BakeWorldMax;
+            float4 _MovingWallPos[MAX_MOVING_WALLS], _MovingWallSize[MAX_MOVING_WALLS], _MovingWallMotion[MAX_MOVING_WALLS];
+            int _MovingWallCount;
+
+            struct Attributes { uint vertexID : SV_VertexID; };
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes IN)
+            {
+                Varyings OUT;
+                OUT.posCS = GetFullScreenTriangleVertexPosition(IN.vertexID);
+                OUT.uv = GetFullScreenTriangleTexCoord(IN.vertexID);
+                return OUT;
+            }
+
+            float4 WallMergeFrag(Varyings IN) : SV_Target
+            {
+                float2 worldXZ = lerp(_BakeWorldMin, _BakeWorldMax, IN.uv);
+                float2 baseUV = (worldXZ - _WallBaseRect.xy) * _WallBaseRect.zw;
+                float2 edge = min(baseUV, 1.0 - baseUV);
+                float2 fixedWall = SAMPLE_TEXTURE2D_LOD(_WallBaseTex, sampler_WallBaseTex, saturate(baseUV), 0).rg;
+                float4 result = _UseWallBase > 0.5 && min(edge.x, edge.y) > 0.0 ? float4(fixedWall, 0.0, 0.0) : float4(1.0, 0.0, 0.0, 0.0);
+
+                for (int i = 0; i < _MovingWallCount; i++)
+                {
+                    float2 offset = worldXZ - _MovingWallPos[i].xy;
+                    float2 axis = _MovingWallPos[i].zw;
+                    float2 outside = abs(float2(dot(offset, axis), dot(offset, float2(-axis.y, axis.x)))) - _MovingWallSize[i].xy;
+                    float gap = length(max(outside, 0.0)) + min(max(outside.x, outside.y), 0.0);
+                    float encoded = saturate(gap / _WallDecode.x * 0.5 + 0.5);
+                    if (encoded < result.r) result.rg = float2(encoded, _MovingWallSize[i].z / _WallDecode.y);
+
+                    float reach = max(gap, 0.0) / 0.7;
+                    float2 speed = _MovingWallMotion[i].xy + _MovingWallMotion[i].z * float2(offset.y, -offset.x);
+                    speed *= exp(-reach * reach) * smoothstep(0.02, 0.15, length(speed));
+                    if (dot(speed, speed) > dot(result.ba, result.ba)) result.ba = speed;
+                }
+                return result;
             }
             ENDHLSL
         }

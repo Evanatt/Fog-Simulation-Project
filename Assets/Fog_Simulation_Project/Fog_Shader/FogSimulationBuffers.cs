@@ -28,6 +28,7 @@ namespace FogSimulation
         private RTHandle _shapeFarHandle;
         private RTHandle _wallClimbHandle;
         private RTHandle _wallClimbBackHandle;
+        private RTHandle _wallMergeHandle;
         private RTHandle _splashCellHandle;
         private RTHandle _splashSkipHandle;
         private const int SPLASH_CELLS = 64;
@@ -139,7 +140,7 @@ namespace FogSimulation
             bool reallocDens = _densityHandleA == null || _densityHandleA.rt == null || _densityHandleA.rt.width != densRes;
             bool reallocVel = _velocityHandleA == null || _velocityHandleA.rt == null || _velocityHandleA.rt.width != velRes;
             bool reallocZone = _zoneMapHandle == null || _zoneMapHandle.rt == null || _zoneMapHandle.rt.width != ZONE_MAP_RES;
-            bool reallocField = _zoneFieldHandle == null || _zoneFieldHandle.rt == null || _zoneFarHandle == null || _zoneFarHandle.rt == null || _shapeFarHandle == null || _shapeFarHandle.rt == null || _wallClimbHandle == null || _wallClimbHandle.rt == null || _wallClimbBackHandle == null || _wallClimbBackHandle.rt == null || _splashCellHandle == null || _splashCellHandle.rt == null || _splashSkipHandle == null || _splashSkipHandle.rt == null;
+            bool reallocField = _zoneFieldHandle == null || _zoneFieldHandle.rt == null || _zoneFarHandle == null || _zoneFarHandle.rt == null || _shapeFarHandle == null || _shapeFarHandle.rt == null || _wallMergeHandle == null || _wallMergeHandle.rt == null || _wallClimbHandle == null || _wallClimbHandle.rt == null || _wallClimbBackHandle == null || _wallClimbBackHandle.rt == null || _splashCellHandle == null || _splashCellHandle.rt == null || _splashSkipHandle == null || _splashSkipHandle.rt == null;
 
             if (!reallocDens && !reallocVel && !reallocZone && !reallocField) return;
 
@@ -194,6 +195,7 @@ namespace FogSimulation
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _shapeFarHandle, farDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogShapeFar");
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _wallClimbHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogWallClimb_A");
                 RenderingUtils.ReAllocateHandleIfNeeded(ref _wallClimbBackHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogWallClimb_B");
+                RenderingUtils.ReAllocateHandleIfNeeded(ref _wallMergeHandle, fDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "FogWallMerge");
 
                 var cellDesc = new RenderTextureDescriptor(SPLASH_CELLS, SPLASH_CELLS, GraphicsFormat.R8G8B8A8_UNorm, GraphicsFormat.None)
                 { msaaSamples = 1, enableRandomWrite = false, sRGB = false };
@@ -243,6 +245,8 @@ namespace FogSimulation
                 initCmd.ClearRenderTarget(false, true, Color.clear);
                 initCmd.SetRenderTarget(_wallClimbBackHandle);
                 initCmd.ClearRenderTarget(false, true, Color.clear);
+                initCmd.SetRenderTarget(_wallMergeHandle);
+                initCmd.ClearRenderTarget(false, true, new Color(1f, 0f, 0f, 0f));
                 initCmd.SetRenderTarget(_splashCellHandle);
                 initCmd.ClearRenderTarget(false, true, Color.clear);
                 initCmd.SetRenderTarget(_splashSkipHandle);
@@ -317,6 +321,7 @@ namespace FogSimulation
             _shapeFarHandle?.Release();
             _wallClimbHandle?.Release();
             _wallClimbBackHandle?.Release();
+            _wallMergeHandle?.Release();
             _splashCellHandle?.Release();
             _splashSkipHandle?.Release();
             ReleaseLightMaps();
@@ -334,6 +339,7 @@ namespace FogSimulation
             _shapeFarHandle = null;
             _wallClimbHandle = null;
             _wallClimbBackHandle = null;
+            _wallMergeHandle = null;
             _splashCellHandle = null;
             _splashSkipHandle = null;
 

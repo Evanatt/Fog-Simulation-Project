@@ -9,6 +9,13 @@ namespace FogSimulation
         Bell = 1
     }
 
+    public enum FogWallFilter
+    {
+        Layers = 0,
+        Tags = 1,
+        LayersOrTags = 2
+    }
+
     public enum FogLightMode
     {
         Thin = 0,
@@ -179,7 +186,9 @@ namespace FogSimulation
         #region Walls
         [Header("Walls")]
         public bool enableWalls = false;
+        public FogWallFilter wallFilter = FogWallFilter.Layers;
         public LayerMask wallMask = ~0;
+        public string[] wallTags = new string[0];
 
         [Range(0.1f, 3f)]
         public float wallMinHeight = 0.5f;
@@ -192,6 +201,9 @@ namespace FogSimulation
 
         [Range(0f, 3f)]
         public float wallPileUp = 1f;
+
+        [Range(1f, 20f)]
+        public float wallImpactSpeed = 7f;
 
         public bool enableWallClimb = true;
 
@@ -220,7 +232,6 @@ namespace FogSimulation
         public const float WallMapHeight = 12f;
 
         public bool WallsActive => enableWalls && wallMapAsset != null;
-        public bool WallClimbActive => WallsActive && enableWallClimb && wallClimbHeight > 0.01f;
         #endregion
 
         #region LightReaction

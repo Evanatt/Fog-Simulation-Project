@@ -1,19 +1,9 @@
 fileFormatVersion: 2
-guid: b7455aacb4029d34c9b50acda829d133
+guid: 154aa59a91bf8be4aa371c794a029097
 ModelImporter:
   serializedVersion: 22200
   internalIDToNameTable: []
-  externalObjects:
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: bark 2 mat
-    second: {fileID: 2100000, guid: 56afe977f0b7eb3478706053c0d66a9c, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: leaf 3
-    second: {fileID: 2100000, guid: 2145eaa82d055224690601944858a354, type: 2}
+  externalObjects: {}
   materials:
     materialImportMode: 2
     materialName: 0
