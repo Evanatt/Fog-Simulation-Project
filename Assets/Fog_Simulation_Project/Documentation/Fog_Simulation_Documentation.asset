@@ -1,0 +1,90 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2bf0f4b568d55c66b90dc318fe1a79cc, type: 3}
+  m_Name: Fog_Simulation_Documentation
+  m_EditorClassIdentifier: 
+  icon: {fileID: 2800000, guid: 07920a86aac49654e880c7a04d7efa64, type: 3}
+  title: Fog Simulation
+  version: 1.2.0
+  introduction: "Real-time fog for URP that behaves like a fluid. It opens as the player walks through it, hits walls, goes through doors and reacts to light. Paint it on the ground, place Fog Zones, or use both together."
+  manual: {fileID: 4900000, guid: b1cce165856758e7af8a7431aa4c77bc, type: 3}
+  links:
+  - label: "GitHub"
+    description: "Read the README and see the source code."
+    url: "https://github.com/Evanatt/Fog-Simulation-Project"
+  - label: "Discord"
+    description: "Report problems, ask questions and share your scenes."
+    url: "https://discord.gg/JsKrDKwghr"
+  - label: "Email"
+    description: "emanuel.apaza.200325@gmail.com"
+    url: "mailto:emanuel.apaza.200325@gmail.com?subject=Fog%20Simulation"
+  sections:
+  - title: "Get Started"
+    text: ""
+    numbered: 1
+    points:
+    - "Open Quick Setup. It also opens by itself the first time."
+    - "Choose what you want to make and press Set It Up for Me."
+    - "Finish any step still marked as needed."
+    - "Press Play."
+    - "Open Fog Settings, go to Look Presets and click the picture of the look you want."
+  - title: "What Does My Scene Need?"
+    text: "You do not need every feature. Start with the closest case and add more only if the scene asks for it."
+    numbered: 0
+    points:
+    - "A swamp, a path or a valley: tag the floor as ground and use Paint Mode."
+    - "A graveyard, a lake or a courtyard: one Fog Zone."
+    - "A dungeon, a castle or a cave: Fog Zones, a Fog Controller, and Walls & Collisions."
+    - "Rooms with doors or gates: the same, plus a Moving Wall on each door."
+    - "Fog that reacts to the player: a Fog Controller and an object tagged Player."
+    - "Torches, lanterns or windows: Light Reaction."
+    - "Magic, vents, portals or machines: Fog Colliders."
+  - title: "Save Your Work"
+    text: ""
+    numbered: 0
+    points:
+    - "Look Preset: how the fog looks. It works in any scene."
+    - "Scene Profile: where the fog is, with its zones, walls and paint. It belongs to one scene and loads with it."
+  - title: "Performance"
+    text: "Try these in order, from the least to the most visible."
+    numbered: 1
+    points:
+    - "Turn on Half-Res Composite in Optimization."
+    - "Lower Samples in Height Fog to 4."
+    - "Lower Texels per Meter to 8 in World Coverage."
+    - "Lower Simulation Rate to 30."
+  - title: "Frame Rate Limit"
+    text: "Play Mode FPS Limit, in Optimization, is 60 by default to lower the load and heat of the GPU. It applies to the whole game while the fog is on, in the Editor and in builds. Set it to 0 to remove the limit."
+    numbered: 0
+    points: []
+  - title: "Use It from Code"
+    text: "Add \"using FogSimulation;\" to your script."
+    numbered: 0
+    points:
+    - "FogController.TriggerSplat(position, 1f) opens a shockwave, such as an explosion."
+    - "FogController.SetEnabled(false) turns the fog off."
+  - title: "If Something Is Wrong"
+    text: ""
+    numbered: 0
+    points:
+    - "No fog at all: the Setup tab of Quick Setup shows what is missing."
+    - "No fog in the Scene view: turn on Simulate in Edit Mode."
+    - "Fog in the Editor but not in the build: the quality level of the build uses a renderer without fog."
+    - "The player does not move the fog: check that it is tagged Player and that it is inside the fog's height."
+    - "Still stuck? Write on Discord with your Unity version and a screenshot."
+  - title: "Requirements"
+    text: ""
+    numbered: 0
+    points:
+    - "Unity 6 (6000.0) or newer. Tested with 6000.0.59f2."
+    - "Universal Render Pipeline 17 with Render Graph."
+    - "Windows PC with DirectX 11. Mobile is not supported."

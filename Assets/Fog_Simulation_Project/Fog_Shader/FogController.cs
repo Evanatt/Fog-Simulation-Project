@@ -27,6 +27,14 @@ namespace FogSimulation
         private static Vector3 s_PendingSplatPos;
         private static float s_PendingSplatStrength;
         private bool _profileLoaded;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticState()
+        {
+            PlayerTransform = null;
+            LoadedProfile = null;
+            s_HasPendingSplat = false;
+        }
         #endregion
 
         #region Lifecycle

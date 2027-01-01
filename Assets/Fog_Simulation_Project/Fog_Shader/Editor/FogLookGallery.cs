@@ -13,8 +13,8 @@ namespace FogSimulation.Editor
         private const float ImageHeight = 65f;
         private const float LabelHeight = 18f;
         private const float Gap = 6f;
-        private const int ThumbnailWidth = 320;
-        private const int ThumbnailHeight = 200;
+        private const int ThumbnailWidth = 512;
+        private const int ThumbnailHeight = 256;
         private static GUIStyle _nameStyle;
         #endregion
 

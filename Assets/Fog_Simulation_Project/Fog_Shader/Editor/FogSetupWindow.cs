@@ -53,7 +53,7 @@ namespace FogSimulation.Editor
         private static Color Accent => new Color(0.36f, 0.56f, 0.95f);
         private static Color AccentSoft => new Color(0.36f, 0.56f, 0.95f, 0.18f);
         private static Color Card => Dark ? new Color(1f, 1f, 1f, 0.045f) : new Color(1f, 1f, 1f, 0.5f);
-        private static Color Line => Dark ? new Color(1f, 1f, 1f, 0.08f) : new Color(0f, 0f, 0f, 0.12f);
+        internal static Color Line => Dark ? new Color(1f, 1f, 1f, 0.08f) : new Color(0f, 0f, 0f, 0.12f);
         private static Color Faint => Dark ? new Color(0.68f, 0.7f, 0.75f) : new Color(0.3f, 0.32f, 0.36f);
         private static Color Good => Dark ? new Color(0.42f, 0.82f, 0.52f) : new Color(0.13f, 0.52f, 0.24f);
         private static Color Pending => Dark ? new Color(1f, 0.72f, 0.3f) : new Color(0.72f, 0.42f, 0f);
@@ -504,18 +504,18 @@ namespace FogSimulation.Editor
                     foldout.Add(best);
                 }
                 for (int s = 0; s < topic.Steps.Length; s++)
-                    foldout.Add(NewNumbered(s + 1, FogSetupText.T(topic.Steps[s])));
+                    foldout.Add(NewMarked((s + 1).ToString(), FogSetupText.T(topic.Steps[s])));
                 card.Add(foldout);
                 _content.Add(card);
             }
         }
 
-        private static VisualElement NewNumbered(int number, string text)
+        internal static VisualElement NewMarked(string mark, string text)
         {
             var row = new VisualElement();
             row.style.flexDirection = FlexDirection.Row;
             row.style.marginTop = 4f;
-            var index = new Label(number.ToString());
+            var index = new Label(mark);
             index.style.width = 18f;
             index.style.flexShrink = 0f;
             index.style.color = Accent;
@@ -575,7 +575,7 @@ namespace FogSimulation.Editor
         #endregion
 
         #region Styles
-        private static VisualElement NewCard()
+        internal static VisualElement NewCard()
         {
             var card = new VisualElement();
             card.style.backgroundColor = Card;
@@ -585,7 +585,7 @@ namespace FogSimulation.Editor
             return card;
         }
 
-        private static Label NewHeading(string text)
+        internal static Label NewHeading(string text)
         {
             var label = new Label(text);
             label.style.fontSize = 13f;
@@ -595,7 +595,7 @@ namespace FogSimulation.Editor
             return label;
         }
 
-        private static Label NewText(string text)
+        internal static Label NewText(string text)
         {
             var label = new Label(text);
             label.style.whiteSpace = WhiteSpace.Normal;
@@ -603,7 +603,7 @@ namespace FogSimulation.Editor
             return label;
         }
 
-        private static void Pad(VisualElement element, float vertical, float horizontal)
+        internal static void Pad(VisualElement element, float vertical, float horizontal)
         {
             element.style.paddingTop = vertical;
             element.style.paddingBottom = vertical;
@@ -619,7 +619,7 @@ namespace FogSimulation.Editor
             element.style.borderBottomRightRadius = radius;
         }
 
-        private static void Border(VisualElement element, float width, Color color, float radius)
+        internal static void Border(VisualElement element, float width, Color color, float radius)
         {
             element.style.borderTopWidth = width;
             element.style.borderBottomWidth = width;
