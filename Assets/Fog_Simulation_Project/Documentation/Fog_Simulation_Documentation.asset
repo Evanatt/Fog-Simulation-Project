@@ -12,11 +12,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2bf0f4b568d55c66b90dc318fe1a79cc, type: 3}
   m_Name: Fog_Simulation_Documentation
   m_EditorClassIdentifier: 
+  banner: {fileID: 2800000, guid: cb77760c7ca7f6b47bae9b146d3ff908, type: 3}
   icon: {fileID: 2800000, guid: 07920a86aac49654e880c7a04d7efa64, type: 3}
   title: Fog Simulation
   version: 1.2.0
   introduction: "Real-time fog for URP that behaves like a fluid. It opens as the player walks through it, hits walls, goes through doors and reacts to light. Paint it on the ground, place Fog Zones, or use both together."
-  manual: {fileID: 4900000, guid: b1cce165856758e7af8a7431aa4c77bc, type: 3}
+  manual: {fileID: 102900000, guid: d1ec9eb6f7715d5ea54758964b49e398, type: 3}
   links:
   - label: "GitHub"
     description: "Read the README and see the source code."

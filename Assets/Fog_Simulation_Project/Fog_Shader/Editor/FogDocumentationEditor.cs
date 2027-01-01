@@ -63,6 +63,7 @@ namespace FogSimulation.Editor
 
             _root.style.paddingTop = 6f;
             _root.style.paddingBottom = 10f;
+            if (page.banner != null) _root.Add(BuildBanner(page.banner));
             _root.Add(BuildHeader(page));
             BuildLinks(page);
             BuildTools(page);
@@ -83,6 +84,16 @@ namespace FogSimulation.Editor
         #endregion
 
         #region Page
+        private static VisualElement BuildBanner(Texture2D texture)
+        {
+            var banner = new VisualElement();
+            banner.style.backgroundImage = new StyleBackground(texture);
+            banner.style.paddingTop = Length.Percent(100f * texture.height / texture.width);
+            banner.style.borderTopLeftRadius = 6f;
+            banner.style.borderTopRightRadius = 6f;
+            return banner;
+        }
+
         private static VisualElement BuildHeader(FogDocumentation page)
         {
             var header = new VisualElement();
@@ -91,6 +102,11 @@ namespace FogSimulation.Editor
             header.style.backgroundColor = new Color(0.11f, 0.14f, 0.22f);
             header.style.marginBottom = 10f;
             FogSetupWindow.Border(header, 0f, Color.clear, 6f);
+            if (page.banner != null)
+            {
+                header.style.borderTopLeftRadius = 0f;
+                header.style.borderTopRightRadius = 0f;
+            }
             FogSetupWindow.Pad(header, 14f, 14f);
 
             if (page.icon != null)
@@ -151,7 +167,7 @@ namespace FogSimulation.Editor
             _root.Add(FogSetupWindow.NewHeading("In This Project"));
             VisualElement card = FogSetupWindow.NewCard();
             if (page.manual != null)
-                AddRow(card, "Manual", "The full guide. It is included in the package and works offline.", null, () => AssetDatabase.OpenAsset(page.manual));
+                AddRow(card, "Manual", "The full guide. A PDF included in the package, so it works offline.", null, () => AssetDatabase.OpenAsset(page.manual));
             AddRow(card, "Quick Setup", "Checks the project, does the setup for you and has a guide in English and Spanish.", null, FogSetupWindow.Open);
             AddRow(card, "Fog Settings", "Looks, zones, paint, walls, light and every other option.", null, FogSimulationEditorWindow.Open);
             if (FogSetupActions.HasDemoScene)

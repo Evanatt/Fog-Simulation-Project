@@ -31,6 +31,7 @@ namespace FogSimulation.Editor
         #endregion
 
         #region Content
+        public Texture2D banner;
         public Texture2D icon;
         public string title = "Fog Simulation";
         public string version;
@@ -38,7 +39,7 @@ namespace FogSimulation.Editor
         [TextArea(3, 10)]
         public string introduction;
 
-        public TextAsset manual;
+        public UnityEngine.Object manual;
         public Link[] links = Array.Empty<Link>();
         public Section[] sections = Array.Empty<Section>();
 
